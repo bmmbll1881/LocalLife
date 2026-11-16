@@ -1,0 +1,1120 @@
+{
+  "finished_at": "2026-11-16T12:36:17.374006",
+  "exit_status": 0,
+  "environment": {
+    "scope": "decision_support_without_transactions",
+    "redis_version": "5.0.14.1",
+    "redis_endpoint": "127.0.0.1:56379",
+    "storage": "Real MySQL, real namespaced Windows Redis, FastAPI ASGI TestClient",
+    "mysql_version": "8.0.40"
+  },
+  "cases": [
+    {
+      "case": "tests/test_business_acceptance.py::test_01_login_rejects_invalid_phone[123]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0203,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_01_login_rejects_invalid_phone[abcdefghijk]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0202,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_01_login_rejects_invalid_phone[23912345678]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0216,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_01_login_rejects_invalid_phone[139\\uff11\\uff12\\uff13\\uff14\\uff15\\uff16\\uff17\\uff18]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.017,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_01_login_rejects_invalid_phone[ 13912345678]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0194,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_01_login_auto_registration_and_token_renewal",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0578,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_01_login_rejects_bad_code[wrong]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0206,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_01_login_rejects_bad_code[\\u6c49\\u5b57]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0182,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_01_login_rejects_bad_code[0000000]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0156,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_01_login_rejects_bad_code[]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0189,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_01_expired_code_and_production_code_privacy",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.021,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_01_identity_required_for_protected_operations[GET-/user/me-None]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0262,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_01_identity_required_for_protected_operations[POST-/user/logout-None]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0237,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_01_identity_required_for_protected_operations[POST-/user/sign-None]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0178,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_01_identity_required_for_protected_operations[GET-/user/signCount-None]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0171,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_01_identity_required_for_protected_operations[GET-/blog/of/me-None]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0191,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_01_identity_required_for_protected_operations[GET-/follow/common/1-None]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0172,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_01_identity_required_for_protected_operations[PUT-/shop-body6]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0169,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_01_identity_required_for_protected_operations[POST-/shop-body7]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0191,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_01_identity_required_for_protected_operations[POST-/blog-body8]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0573,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_01_identity_required_for_protected_operations[GET-/upload/blog/delete?name=/blogs/missing.png-None]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0148,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_02_logout_revokes_only_current_token",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0425,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_02_user_information_does_not_expose_secrets",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0559,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_03_bitmap_sign_is_idempotent_and_month_scoped[today0-previous0-5]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0507,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_03_bitmap_sign_is_idempotent_and_month_scoped[today1-previous1-2]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0436,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_03_bitmap_sign_is_idempotent_and_month_scoped[today2-previous2-1]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.042,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_03_bitmap_sign_is_idempotent_and_month_scoped[today3-previous3-4]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.06,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_04_category_name_detail_stable_pagination_and_empty_results",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.3466,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_05_nearby_shops_are_within_5km_sorted_paginated_and_filtered",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.2033,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_06_shop_update_invalidates_cache_and_moves_geo_index",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0761,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_06_shop_redis_failure_has_durable_retry",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.1252,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_07_blogs_have_real_author_shop_and_author_information",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.2988,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_07_blog_lists_are_paginated_and_empty_safe",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.7892,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_08_like_toggle_count_state_and_earliest_five",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.4889,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_08_concurrent_like_toggles_preserve_count_and_unique_relation",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.8653,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_08_like_counter_failure_rolls_back_relationship",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.1037,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_09_follow_is_idempotent_and_common_follows_are_real",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.4442,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_09_follow_redis_sync_recovers_after_failure",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.1008,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_10_feed_push_and_pagination_exclude_newer_posts",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.3278,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_10_feed_same_timestamp_offset_accumulates_without_duplicates",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.3829,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_11_normal_voucher_fields_listing_and_no_purchase_endpoint",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.4346,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_15_upload_access_owner_delete_and_repeat_delete",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.1064,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_15_upload_rejects_invalid_image_content[script.svg-<svg onload=\"alert(1)\"/>]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0966,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_15_upload_rejects_invalid_image_content[fake.jpg-\\x89PNG\\r\\n\\x1a\\n\\x00\\x00\\x00\\rIHDR\\x00\\x00\\x00\\x01\\x00\\x00\\x00\\x01\\x08\\x02\\x00\\x00\\x00\\x90wS\\xde\\x00\\x00\\x00\\x0cIDATx\\x9cc\\xf8\\xcf\\xc0\\x00\\x00\\x03\\x01\\x01\\x00\\xc9\\xfe\\x92\\xef\\x00\\x00\\x00\\x00IEND\\xaeB`\\x82]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0685,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_15_upload_rejects_invalid_image_content[empty.png-]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0687,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_15_upload_rejects_invalid_image_content[truncated.png-\\x89PNG\\r\\n\\x1a\\ninvalid]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.1684,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_15_upload_size_limit_and_unowned_legacy_file",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.1172,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_15_delete_rejects_traversal_and_absolute_paths[/blogs/../../outside.png]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0997,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_15_delete_rejects_traversal_and_absolute_paths[C:\\\\Windows\\\\file.png]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0549,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_15_delete_rejects_traversal_and_absolute_paths[../outside.png]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0609,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_15_delete_rejects_traversal_and_absolute_paths[/blogs/..\\\\outside.png]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0424,
+      "failure": null
+    },
+    {
+      "case": "tests/test_business_acceptance.py::test_15_used_image_cannot_be_deleted_or_claimed_by_another_user",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.1785,
+      "failure": null
+    },
+    {
+      "case": "tests/test_decision_scope.py::test_removed_transaction_routes_are_not_exposed[POST-/voucher-order/seckill/1]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.1088,
+      "failure": null
+    },
+    {
+      "case": "tests/test_decision_scope.py::test_removed_transaction_routes_are_not_exposed[GET-/voucher-order/1]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0745,
+      "failure": null
+    },
+    {
+      "case": "tests/test_decision_scope.py::test_removed_transaction_routes_are_not_exposed[POST-/voucher/seckill]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.1089,
+      "failure": null
+    },
+    {
+      "case": "tests/test_decision_scope.py::test_removed_transaction_routes_are_not_exposed[POST-/voucher-order/buy/1]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0931,
+      "failure": null
+    },
+    {
+      "case": "tests/test_decision_scope.py::test_service_and_fresh_schema_do_not_require_order_infrastructure",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0113,
+      "failure": null
+    },
+    {
+      "case": "tests/test_decision_scope.py::test_historical_transaction_projection_is_not_executed_or_erased",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.01,
+      "failure": null
+    },
+    {
+      "case": "tests/test_decision_scope.py::test_legacy_offer_dates_are_copied_without_deleting_inventory_history",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.4169,
+      "failure": null
+    },
+    {
+      "case": "tests/test_decision_scope.py::test_seed_sql_initializes_current_scope_without_order_tables",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.7476,
+      "failure": null
+    },
+    {
+      "case": "tests/test_decision_scope.py::test_offer_window_and_source_are_information_not_eligibility",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0776,
+      "failure": null
+    },
+    {
+      "case": "tests/test_decision_scope.py::test_offer_window_validation_has_no_partial_insert",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0796,
+      "failure": null
+    },
+    {
+      "case": "tests/test_decision_scope.py::test_radius_query_respects_user_supplied_three_kilometers",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.343,
+      "failure": null
+    },
+    {
+      "case": "tests/test_decision_scope.py::test_evidence_has_real_sources_and_does_not_fabricate_reviews",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.1244,
+      "failure": null
+    },
+    {
+      "case": "tests/test_decision_scope.py::test_static_shop_page_has_no_purchase_or_payment_controls",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0218,
+      "failure": null
+    },
+    {
+      "case": "tests/test_decision_scope.py::test_estimate_baseline_uses_integer_fen_and_explicit_rounding[0-1-0]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0277,
+      "failure": null
+    },
+    {
+      "case": "tests/test_decision_scope.py::test_estimate_baseline_uses_integer_fen_and_explicit_rounding[20000-2-10000]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.034,
+      "failure": null
+    },
+    {
+      "case": "tests/test_decision_scope.py::test_estimate_baseline_uses_integer_fen_and_explicit_rounding[100-3-34]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0365,
+      "failure": null
+    },
+    {
+      "case": "tests/test_decision_scope.py::test_offer_conditions_are_unknown_until_explicit_scenario_assumption",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.1241,
+      "failure": null
+    },
+    {
+      "case": "tests/test_decision_scope.py::test_unlisted_upcoming_expired_offers_are_not_used_in_estimates[2--1-1]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.1034,
+      "failure": null
+    },
+    {
+      "case": "tests/test_decision_scope.py::test_unlisted_upcoming_expired_offers_are_not_used_in_estimates[1-1-2]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.1024,
+      "failure": null
+    },
+    {
+      "case": "tests/test_decision_scope.py::test_unlisted_upcoming_expired_offers_are_not_used_in_estimates[1--2--1]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.1199,
+      "failure": null
+    },
+    {
+      "case": "tests/test_decision_scope.py::test_estimate_does_not_fake_savings_when_coupon_cost_is_higher",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.1,
+      "failure": null
+    },
+    {
+      "case": "tests/test_decision_scope.py::test_estimate_rejects_invalid_units_and_counts[body0]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0424,
+      "failure": null
+    },
+    {
+      "case": "tests/test_decision_scope.py::test_estimate_rejects_invalid_units_and_counts[body1]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0255,
+      "failure": null
+    },
+    {
+      "case": "tests/test_decision_scope.py::test_estimate_rejects_invalid_units_and_counts[body2]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0212,
+      "failure": null
+    },
+    {
+      "case": "tests/test_recovery_acceptance.py::test_01_concurrent_first_login_creates_one_user",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.458,
+      "failure": null
+    },
+    {
+      "case": "tests/test_recovery_acceptance.py::test_04_search_does_not_interpret_sql_as_code",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0698,
+      "failure": null
+    },
+    {
+      "case": "tests/test_recovery_acceptance.py::test_08_like_redis_projection_failure_preserves_truth_and_recovers",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.1587,
+      "failure": null
+    },
+    {
+      "case": "tests/test_recovery_acceptance.py::test_10_feed_delivery_retry_retains_score_and_does_not_reinsert",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.1879,
+      "failure": null
+    },
+    {
+      "case": "tests/test_recovery_acceptance.py::test_15_supported_image_formats_are_accessible[png-PNG]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0542,
+      "failure": null
+    },
+    {
+      "case": "tests/test_recovery_acceptance.py::test_15_supported_image_formats_are_accessible[jpg-JPEG]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.072,
+      "failure": null
+    },
+    {
+      "case": "tests/test_recovery_acceptance.py::test_15_supported_image_formats_are_accessible[gif-GIF]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0712,
+      "failure": null
+    },
+    {
+      "case": "tests/test_recovery_acceptance.py::test_15_supported_image_formats_are_accessible[webp-WEBP]",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0728,
+      "failure": null
+    },
+    {
+      "case": "tests/test_recovery_acceptance.py::test_15_failed_upload_metadata_write_removes_partial_file",
+      "phase": "call",
+      "outcome": "passed",
+      "seconds": 0.0617,
+      "failure": null
+    }
+  ],
+  "cleanup": [
+    {
+      "database": "locallife_accept_941acc3df8824f9c",
+      "redis_prefix": "locallife:acceptance:941acc3df8824f9c:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_91f81d65d8b148eb",
+      "redis_prefix": "locallife:acceptance:91f81d65d8b148eb:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_9800ca55b4e14253",
+      "redis_prefix": "locallife:acceptance:9800ca55b4e14253:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_34aebdbf0a67467a",
+      "redis_prefix": "locallife:acceptance:34aebdbf0a67467a:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_88a9a2ce3cc84343",
+      "redis_prefix": "locallife:acceptance:88a9a2ce3cc84343:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_2dccd3628c2d4a62",
+      "redis_prefix": "locallife:acceptance:2dccd3628c2d4a62:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_d349b047b5bc4de5",
+      "redis_prefix": "locallife:acceptance:d349b047b5bc4de5:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_704415f56f884a27",
+      "redis_prefix": "locallife:acceptance:704415f56f884a27:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_58b760f59fba4076",
+      "redis_prefix": "locallife:acceptance:58b760f59fba4076:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_8e06ee5915824bb4",
+      "redis_prefix": "locallife:acceptance:8e06ee5915824bb4:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_28ae4a77fcd24b33",
+      "redis_prefix": "locallife:acceptance:28ae4a77fcd24b33:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_34f2d5df3f67421d",
+      "redis_prefix": "locallife:acceptance:34f2d5df3f67421d:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_633b8ace520a45e0",
+      "redis_prefix": "locallife:acceptance:633b8ace520a45e0:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_7139d20020da452b",
+      "redis_prefix": "locallife:acceptance:7139d20020da452b:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_82b32e62a8c74c8f",
+      "redis_prefix": "locallife:acceptance:82b32e62a8c74c8f:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_cf8d49519ba74de3",
+      "redis_prefix": "locallife:acceptance:cf8d49519ba74de3:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_32296ee83dfd444f",
+      "redis_prefix": "locallife:acceptance:32296ee83dfd444f:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_fbae7645d14945c0",
+      "redis_prefix": "locallife:acceptance:fbae7645d14945c0:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_f9106e0550474791",
+      "redis_prefix": "locallife:acceptance:f9106e0550474791:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_4bfae8695b4145a2",
+      "redis_prefix": "locallife:acceptance:4bfae8695b4145a2:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_0abae54dfaa04564",
+      "redis_prefix": "locallife:acceptance:0abae54dfaa04564:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_91bd8f43edd44517",
+      "redis_prefix": "locallife:acceptance:91bd8f43edd44517:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_d79c3e4e8aca41b8",
+      "redis_prefix": "locallife:acceptance:d79c3e4e8aca41b8:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_af8c3bb754534a4f",
+      "redis_prefix": "locallife:acceptance:af8c3bb754534a4f:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_ff979c510f7a49b4",
+      "redis_prefix": "locallife:acceptance:ff979c510f7a49b4:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_565027bda2c84a88",
+      "redis_prefix": "locallife:acceptance:565027bda2c84a88:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_222fdc209c82476e",
+      "redis_prefix": "locallife:acceptance:222fdc209c82476e:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_2344cb27caf44790",
+      "redis_prefix": "locallife:acceptance:2344cb27caf44790:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_67731ce024864c3a",
+      "redis_prefix": "locallife:acceptance:67731ce024864c3a:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_9f440ab98e6249d8",
+      "redis_prefix": "locallife:acceptance:9f440ab98e6249d8:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_92de7435feed4795",
+      "redis_prefix": "locallife:acceptance:92de7435feed4795:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_2b83c67b42694f2e",
+      "redis_prefix": "locallife:acceptance:2b83c67b42694f2e:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_d8f4e8f964b54b83",
+      "redis_prefix": "locallife:acceptance:d8f4e8f964b54b83:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_720dc95f3f31483e",
+      "redis_prefix": "locallife:acceptance:720dc95f3f31483e:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_5fddba75e8744d2e",
+      "redis_prefix": "locallife:acceptance:5fddba75e8744d2e:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_7e65f5ac593a4871",
+      "redis_prefix": "locallife:acceptance:7e65f5ac593a4871:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_bafbde9429014916",
+      "redis_prefix": "locallife:acceptance:bafbde9429014916:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_7adfed63e17f41b9",
+      "redis_prefix": "locallife:acceptance:7adfed63e17f41b9:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_7854518a80d54aba",
+      "redis_prefix": "locallife:acceptance:7854518a80d54aba:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_6aeb5965f6484a59",
+      "redis_prefix": "locallife:acceptance:6aeb5965f6484a59:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_6edffd5bf03242e3",
+      "redis_prefix": "locallife:acceptance:6edffd5bf03242e3:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_61d86cbb032b44a4",
+      "redis_prefix": "locallife:acceptance:61d86cbb032b44a4:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_512ef82cc9c142a7",
+      "redis_prefix": "locallife:acceptance:512ef82cc9c142a7:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_12b936d0bb9842fd",
+      "redis_prefix": "locallife:acceptance:12b936d0bb9842fd:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_d88f3cb5304c4648",
+      "redis_prefix": "locallife:acceptance:d88f3cb5304c4648:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_8f2d0a737d294ab4",
+      "redis_prefix": "locallife:acceptance:8f2d0a737d294ab4:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_93f67758d8dd473e",
+      "redis_prefix": "locallife:acceptance:93f67758d8dd473e:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_91feefdc0bd84a42",
+      "redis_prefix": "locallife:acceptance:91feefdc0bd84a42:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_5de10e415f1e474d",
+      "redis_prefix": "locallife:acceptance:5de10e415f1e474d:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_3bebe9c1a55c4b37",
+      "redis_prefix": "locallife:acceptance:3bebe9c1a55c4b37:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_43f987794bb248e3",
+      "redis_prefix": "locallife:acceptance:43f987794bb248e3:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_f8746edb9775471d",
+      "redis_prefix": "locallife:acceptance:f8746edb9775471d:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_6143654d54f04476",
+      "redis_prefix": "locallife:acceptance:6143654d54f04476:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_31c9c51e34f24e74",
+      "redis_prefix": "locallife:acceptance:31c9c51e34f24e74:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_00e62e293b494ec6",
+      "redis_prefix": "locallife:acceptance:00e62e293b494ec6:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_8e0e692e7f9b49f4",
+      "redis_prefix": "locallife:acceptance:8e0e692e7f9b49f4:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_cb85435114eb420e",
+      "redis_prefix": "locallife:acceptance:cb85435114eb420e:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_3cb3073c73874ed6",
+      "redis_prefix": "locallife:acceptance:3cb3073c73874ed6:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_51eccc70547243a1",
+      "redis_prefix": "locallife:acceptance:51eccc70547243a1:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_43029a7117254387",
+      "redis_prefix": "locallife:acceptance:43029a7117254387:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_e61da44534614ef4",
+      "redis_prefix": "locallife:acceptance:e61da44534614ef4:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_adcf07d57c2f4a9b",
+      "redis_prefix": "locallife:acceptance:adcf07d57c2f4a9b:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_6954154fe5274bdb",
+      "redis_prefix": "locallife:acceptance:6954154fe5274bdb:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_b5b184cd3fe448e2",
+      "redis_prefix": "locallife:acceptance:b5b184cd3fe448e2:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_76ad1a6411444b0e",
+      "redis_prefix": "locallife:acceptance:76ad1a6411444b0e:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_e61ea73382304293",
+      "redis_prefix": "locallife:acceptance:e61ea73382304293:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_54a0546fdcb84733",
+      "redis_prefix": "locallife:acceptance:54a0546fdcb84733:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_c9b006fd583e4d6f",
+      "redis_prefix": "locallife:acceptance:c9b006fd583e4d6f:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_670ea150b5cf4b7b",
+      "redis_prefix": "locallife:acceptance:670ea150b5cf4b7b:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_7e6186c24f014f28",
+      "redis_prefix": "locallife:acceptance:7e6186c24f014f28:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_33d669166fe44ba3",
+      "redis_prefix": "locallife:acceptance:33d669166fe44ba3:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_06e40b4de277442e",
+      "redis_prefix": "locallife:acceptance:06e40b4de277442e:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_0f14e4a81a924a84",
+      "redis_prefix": "locallife:acceptance:0f14e4a81a924a84:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_d383532a161a46df",
+      "redis_prefix": "locallife:acceptance:d383532a161a46df:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_b9ba0a9a9b9e49e2",
+      "redis_prefix": "locallife:acceptance:b9ba0a9a9b9e49e2:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_64e0ebb57e3242e4",
+      "redis_prefix": "locallife:acceptance:64e0ebb57e3242e4:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_9369dc6c79364983",
+      "redis_prefix": "locallife:acceptance:9369dc6c79364983:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_f3271ed5162143ec",
+      "redis_prefix": "locallife:acceptance:f3271ed5162143ec:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_54ebd08318bc48d3",
+      "redis_prefix": "locallife:acceptance:54ebd08318bc48d3:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_5d451fb4f5e8444d",
+      "redis_prefix": "locallife:acceptance:5d451fb4f5e8444d:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_4b1fd0772a554fc0",
+      "redis_prefix": "locallife:acceptance:4b1fd0772a554fc0:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_05c8ecc355194b2f",
+      "redis_prefix": "locallife:acceptance:05c8ecc355194b2f:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_fbbab07b9a414a35",
+      "redis_prefix": "locallife:acceptance:fbbab07b9a414a35:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_5a3e85b2a5584618",
+      "redis_prefix": "locallife:acceptance:5a3e85b2a5584618:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    },
+    {
+      "database": "locallife_accept_3185d7985d5b4afc",
+      "redis_prefix": "locallife:acceptance:3185d7985d5b4afc:",
+      "redis_remaining": 0,
+      "database_dropped": true
+    }
+  ]
+}

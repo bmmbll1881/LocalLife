@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=0">
+  <title>LocalLife · 商铺资料</title>
+  <link rel="stylesheet" href="./css/element.css">
+  <link rel="stylesheet" href="./css/shop-detail.css">
+  <link rel="stylesheet" href="./css/main.css">
+</head>
+<body>
+<div id="app">
+  <div class="header">
+    <div class="header-back-btn" @click="goBack"><i class="el-icon-arrow-left"></i></div>
+    <div class="header-title">商铺资料</div>
+  </div>
+  <div class="top-bar"></div>
+  <div class="shop-info-box">
+    <div class="shop-title">{{shop.name}}</div>
+    <div class="shop-rate">
+      <el-rate disabled :value="(shop.score || 0) / 10" text-color="#F63" show-score></el-rate>
+      <span>{{shop.comments || 0}} 条资料记录</span>
+    </div>
+    <div class="shop-rate-info">人均参考：￥{{shop.avgPrice == null ? '未提供' : shop.avgPrice}}</div>
+    <div class="shop-images">
+      <div v-for="(image,i) in shop.images" :key="i"><img :src="image" alt="商铺图片"></div>
+    </div>
+    <div class="shop-address"><i class="el-icon-map-location"></i><span>{{shop.address}}</span></div>
+  </div>
+  <div class="shop-divider"></div>
+  <div class="shop-open-time">
+    <span><i class="el-icon-watch"></i></span><div>营业时间</div><div>{{shop.openHours || '资料未提供'}}</div>
+  </div>
+  <div class="shop-divider"></div>
+  <div class="shop-voucher">
+    <div><span class="voucher-icon">券</span><span style="font-weight:bold">优惠资料</span></div>
+    <div v-if="!vouchers.length" class="voucher-meta">暂无已上架优惠资料</div>
+    <div class="voucher-box" v-for="voucher in vouchers" :key="voucher.id">
+      <div class="voucher-circle"><div class="voucher-b"></div><div class="voucher-b"></div><div class="voucher-b"></div></div>
+      <div class="voucher-left">
+        <div class="voucher-title">{{voucher.title}}</div>
+        <div class="voucher-subtitle">{{voucher.subTitle}}</div>
+        <div class="voucher-price">资料记载券成本 ￥{{util.formatPrice(voucher.payValue)}} · 抵扣额 ￥{{util.formatPrice(voucher.actualValue)}}</div>
+        <div class="voucher-meta" style="white-space:pre-line">{{formatRules(voucher.rules)}}</div>
+        <div class="voucher-validity">{{validityText(voucher)}}</div>
+        <div class="voucher-meta">仅供决策参考，使用资格未核验；本项目不提供购买、支付或领券。</div>
+      </div>
+    </div>
+  </div>
+  <div class="shop-divider"></div>
+  <div class="shop-comments">
+    <div class="comments-head"><div>探店内容来源</div></div>
+    <p v-if="!evidence.length">暂无可引用的探店笔记</p>
+    <div v-for="item in evidence" :key="item.id" class="comment-box">
+      <div class="comment-info">
+        <div class="comment-user"><a :href="item.source.url">{{item.title}}</a></div>
+        <p>{{item.excerpt}}</p>
+        <div class="voucher-meta">作者：{{item.author.nickName}} · 用户观点，未经商户核验</div>
+      </div>
+    </div>
+  </div>
+  <div class="copyright">LocalLife · 本地生活智能决策助手</div>
+</div>
+<script src="./js/vue.js"></script>
+<script src="./js/axios.min.js"></script>
+<script src="./js/element.js"></script>
+<script src="./js/common.js"></script>
+<script>
+  const app = new Vue({
+    el: '#app',
+    data: {util, shop: {}, vouchers: [], evidence: []},
+    created() {
+      const shopId = util.getUrlParam('id');
+      this.queryShop(shopId);
+      this.queryVouchers(shopId);
+      this.queryEvidence(shopId);
+    },
+    methods: {
+      goBack() { history.back(); },
+      queryShop(id) {
+        axios.get('/shop/' + encodeURIComponent(id))
+          .then(({data}) => { data.images = (data.images || '').split(',').filter(Boolean); this.shop = data; })
+          .catch(error => this.$message.error(error));
+      },
+      queryVouchers(id) {
+        axios.get('/voucher/list/' + encodeURIComponent(id))
+          .then(({data}) => { this.vouchers = data || []; })
+          .catch(error => this.$message.error(error));
+      },
+      queryEvidence(id) {
+        axios.get('/shop/' + encodeURIComponent(id) + '/evidence')
+          .then(({data}) => { this.evidence = data.items || []; })
+          .catch(error => this.$message.error(error));
+      },
+      formatRules(rules) { return (rules || '使用规则未提供').replace(/\\n/g, '\n'); },
+      validityText(voucher) {
+        const labels = {expired: '资料已过期', upcoming: '尚未进入有效期', within_window: '处于资料记载的有效期内，适用资格仍需核验', unknown: '有效期未提供'};
+        return labels[voucher.validity] || '使用条件待核验';
+      }
+    }
+  });
+</script>
+</body>
+</html>

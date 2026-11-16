@@ -1,0 +1,1 @@
+"""LocalLife FastAPI application."""

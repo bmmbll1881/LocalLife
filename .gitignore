@@ -1,0 +1,16 @@
+.venv/
+.uv-cache/
+.pytest_cache/
+.ruff_cache/
+__pycache__/
+*.py[cod]
+.idea/
+*.iml
+*.egg-info/
+build/
+dist/
+*.log
+.env
+.env.*
+!.env.example
+reports/*.xml
