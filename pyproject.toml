@@ -12,6 +12,7 @@ dependencies = [
     "python-dotenv>=1.0,<2",
     "python-multipart>=0.0.18,<1",
     "pillow>=13.0.0",
+    "httpx2>=2.16,<3",
 ]
 
 [tool.uv]
@@ -19,6 +20,5 @@ package = false
 
 [dependency-groups]
 dev = [
-    "httpx2>=2.16.0",
     "pytest>=9.2.0",
 ]
