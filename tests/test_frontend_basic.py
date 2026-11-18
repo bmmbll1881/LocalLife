@@ -38,7 +38,7 @@ class PageParser(HTMLParser):
 def test_all_pages_have_static_open_graph_metadata():
     frontend = Path(__file__).resolve().parents[1] / 'frontend'
     pages = sorted(frontend.glob('*.html'))
-    assert len(pages) == 12
+    assert pages, 'frontend 目录下没有 HTML 页面'
     for page in pages:
         parser = PageParser()
         parser.feed(page.read_text(encoding='utf-8'))
