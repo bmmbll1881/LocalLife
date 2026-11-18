@@ -1,5 +1,6 @@
 """基础页面修复的增量回归；不覆盖主业务验收报告。"""
 from html.parser import HTMLParser
+from pathlib import Path
 
 from tests.conftest import png
 
@@ -23,12 +24,29 @@ class PageParser(HTMLParser):
         super().__init__()
         self.headings = 0
         self.scripts = []
+        self.open_graph = {}
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         self.headings += tag == 'h1'
         if tag == 'script' and attrs.get('src'):
             self.scripts.append(attrs['src'])
+        if tag == 'meta' and attrs.get('property', '').startswith('og:'):
+            self.open_graph[attrs['property']] = attrs.get('content', '')
+
+
+def test_all_pages_have_static_open_graph_metadata():
+    frontend = Path(__file__).resolve().parents[1] / 'frontend'
+    pages = sorted(frontend.glob('*.html'))
+    assert len(pages) == 12
+    for page in pages:
+        parser = PageParser()
+        parser.feed(page.read_text(encoding='utf-8'))
+        for name in ('og:title', 'og:description', 'og:image'):
+            assert parser.open_graph.get(name, '').strip(), (page.name, name)
+        image = parser.open_graph['og:image']
+        assert image.startswith('/imgs/'), (page.name, image)
+        assert (frontend / image.lstrip('/')).is_file(), (page.name, image)
 
 
 def test_basic_pages_and_their_scripts_are_served(ctx):
