@@ -8,6 +8,28 @@ $script:LocalLifeRedisSearchRoots = @(
     (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'traceable-kb-qa\.integration\redis')
 )
 
+function Get-LocalLifeRedisPortFromEnv {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$EnvPath)
+
+    $resolvedPort = 56379
+    if (-not (Test-Path -LiteralPath $EnvPath -PathType Leaf)) {
+        return $resolvedPort
+    }
+    foreach ($line in [System.IO.File]::ReadAllLines($EnvPath)) {
+        if ($line -notmatch '^\s*(?:export\s+)?REDIS_PORT\s*=') { continue }
+        $resolvedPort = 56379
+        if ($line -match '^\s*(?:export\s+)?REDIS_PORT\s*=\s*(?:"(?<double>[0-9]+)"|''(?<single>[0-9]+)''|(?<bare>[0-9]+))\s*(?:#.*)?$') {
+            $value = $Matches['double'] + $Matches['single'] + $Matches['bare']
+            $parsedPort = 0
+            if ([int]::TryParse($value, [ref]$parsedPort) -and $parsedPort -ge 1 -and $parsedPort -le 65535) {
+                $resolvedPort = $parsedPort
+            }
+        }
+    }
+    return $resolvedPort
+}
+
 function Resolve-LocalLifeRedisServer {
     <#
       .SYNOPSIS

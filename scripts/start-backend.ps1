@@ -20,10 +20,15 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'redis-common.ps1')
+if (-not $PSBoundParameters.ContainsKey('RedisPort')) {
+    $RedisPort = Get-LocalLifeRedisPortFromEnv -EnvPath (Join-Path $root '.env')
+}
 Push-Location $root
 $previousInitialization = $env:INITIALIZE_REDIS
+$previousRedisPort = $env:REDIS_PORT
 $redisProcess = $null
 try {
+    $env:REDIS_PORT = [string]$RedisPort
     if ($InitializeRedis) { $env:INITIALIZE_REDIS = 'true' }
     $python = Join-Path $root '.venv\Scripts\python.exe'
     if (-not (Test-Path -LiteralPath $python)) {
@@ -45,6 +50,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Backend exited with code $LASTEXITCODE" }
 } finally {
     $env:INITIALIZE_REDIS = $previousInitialization
+    $env:REDIS_PORT = $previousRedisPort
     if ($redisProcess) {
         Stop-LocalLifeRedisProcess -Process $redisProcess
     }
