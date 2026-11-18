@@ -1,190 +1,132 @@
-<!DOCTYPE html>
-<html lang="en">
-
-<head>
-  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=0">
-  <title>LocalLife</title>
-  <!-- 引入样式 -->
-  <link rel="stylesheet" href="./css/element.css">
-  <link href="./css/main.css" rel="stylesheet">
-  <link href="./css/info.css" rel="stylesheet">
-
-  <style type="text/css">
-      .el-tabs--bottom .el-tabs__item.is-bottom:nth-child(2), .el-tabs--bottom .el-tabs__item.is-top:nth-child(2), .el-tabs--top .el-tabs__item.is-bottom:nth-child(2), .el-tabs--top .el-tabs__item.is-top:nth-child(2) {
-          padding-left: 15px;
-      }
-      .el-tabs, .el-tab-pane{
-          height: 100%;
-      }
-      .el-tabs__header{
-          height: 10%;
-      }
-      .el-tabs__content{
-          height: 90%;
-      }
-  </style>
-
-</head>
-
-<body>
-<div id="app">
-  <div class="header">
-    <div class="header-back-btn" @click="goBack"><i class="el-icon-arrow-left"></i></div>
-    <div class="header-title">&nbsp;&nbsp;&nbsp;</div>
-  </div>
-  <div class="basic">
-    <div class="basic-icon">
-      <img :src="user.icon || '/imgs/icons/default-icon.png'" alt="">
-    </div>
-    <div class="basic-info">
-      <div class="name">{{user.nickName}}</div>
-      <span>杭州</span>
-    </div>
-    <div class="logout-btn" @click="follow" style="text-align: center">
-      {{followed ? "取消关注" : "关注"}}
-    </div>
-  </div>
-  <div class="introduce">
-    <span v-if="info.introduce"></span>
-    <span v-else>这个人很懒，什么都没有留下</span>
-  </div>
-  <div class="content">
-    <el-tabs v-model="activeName" @tab-click="handleClick">
-      <el-tab-pane label="笔记" name="1">
-        <div v-for="b in blogs" :key="b.id" class="blog-item">
-          <div class="blog-img"><img :src="b.images.split(',')[0]" alt=""></div>
-          <div class="blog-info">
-            <div class="blog-title" v-html="b.title"></div>
-            <div class="blog-liked"><img src="/imgs/thumbup.png" alt=""> {{b.liked}}</div>
-            <div class="blog-comments"><i class="el-icon-chat-dot-round"></i> {{b.comments}}</div>
-          </div>
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>用户主页 · LocalLife</title>
+    <meta
+      name="description"
+      content="LocalLife 城市生活指南，发现各类店铺与真实探店资料。"
+    />
+    <meta name="theme-color" content="#f4f1ea" />
+    <link rel="icon" href="/favicon.ico" />
+    <link rel="stylesheet" href="./css/app.css" />
+    <link rel="stylesheet" href="./css/pages.css" />
+    <link rel="stylesheet" href="./css/repairs.css" />
+  </head>
+  <body>
+    <div id="app" v-cloak>
+      <div class="shell">
+        <header class="appbar">
+          <a
+            class="appbar-icon"
+            href="/index.html"
+            @click.prevent="back"
+            aria-label="返回"
+            ><icon name="back"></icon
+          ></a>
+          <h1 class="appbar-title">用户主页</h1>
+          <a class="appbar-action" href="/index.html">首页</a>
+        </header>
+        <div v-if="error" class="notice notice-danger" role="alert">
+          <p>{{error}}</p>
+          <button class="btn btn-quiet" type="button" @click="error=''">
+            关闭提示
+          </button>
         </div>
-      </el-tab-pane>
-      <el-tab-pane label="共同关注" name="2">
-        <div>你们都关注了：</div>
-        <div class="follow-info" v-for="u in commonFollows" :key="u.id">
-          <div class="follow-info-icon" @click="toOtherInfo(u.id)">
-            <img :src="u.icon || '/imgs/icons/default-icon.png'" alt="">
-          </div>
-          <div class="follow-info-name">
-            <div class="name">{{u.nickName}}</div>
-          </div>
-          <div class="follow-info-btn" @click="toOtherInfo(u.id)">
-              去主页看看
-          </div>
-        </div>
-      </el-tab-pane>
-    </el-tabs>
-  </div>
-  <foot-bar :active-btn="0"></foot-bar>
-</div>
-<script src="./js/vue.js"></script>
-<script src="./js/axios.min.js"></script>
-<!-- 引入组件库 -->
-<script src="./js/element.js"></script>
-<script src="./js/common.js"></script>
-<script src="./js/footer.js"></script>
-<script>
-  const app = new Vue({
-    el: "#app",
-    data: {
-      util,
-      user: "",
-      loginUser: {},
-      activeName: "1",
-      info: {},
-      blogs: [],
-      followed: false, // 是否关注了
-      commonFollows: [], // 共同关注
-    },
-    created() {
-      this.queryUser();
-      this.queryLoginUser();
-    },
-    methods: {
-      queryBlogs() {
-        axios.get("/blog/of/user", {
-            params: {id: this.user.id, current: 1}
-          })
-          .then(({data}) => this.blogs = data)
-          .catch(this.$message.error)
-      },
-      queryLoginUser() {
-        // 查询用户信息
-        axios.get("/user/me")
-          .then(({data}) => {
-            // 保存用户
-            this.loginUser = data;
-          })
-          .catch(console.log)
-      },
-      queryUser() {
-        // 查询用户信息
-        let id = util.getUrlParam("id")
-        axios.get("/user/" + id)
-          .then(({data}) => {
-            // 保存用户
-            this.user = data;
-            // 查询用户详情
-            this.queryUserInfo();
-            // 查询用户笔记
-            this.queryBlogs();
-            // 是否被关注
-            this.isFollowed();
-          })
-          .catch(console.log)
-      },
-      goBack() {
-        history.back();
-      },
-      queryUserInfo(id) {
-        axios.get("/user/info/" + this.user.id)
-          .then(({data}) => {
-            if (!data) {
-              return
-            }
-            // 保存用户详情
-            this.info = data;
-            // 保存到本地
-            sessionStorage.setItem("userInfo", JSON.stringify(data))
-          })
-          .catch(err => {
-            this.$message.error(err);
-          })
-      },
-      isFollowed(){
-        axios.get("/follow/or/not/" + this.user.id)
-          .then(({data}) => this.followed = data)
-          .catch(this.$message.error)
-      },
-      queryCommonFollow() {
-        axios.get("/follow/common/" + this.user.id)
-          .then(({data}) => this.commonFollows = data)
-          .catch(err => {
-            this.$message.error(err);
-          })
-      },
-      follow() {
-        axios.put("/follow/" + this.user.id + "/" + !this.followed)
-          .then(() => {
-            this.$message.success(this.followed ? "已取消关注" : "已关注")
-            this.followed = !this.followed
-          })
-          .catch(this.$message.error)
-      },
-      handleClick(t) {
-        if (t.name === '2') {
-          this.queryCommonFollow();
-        }
-      },
-      toOtherInfo(id){
-        location.href = "/other-info.html?id=" + id
-      }
-    },
-
-  })
-</script>
-</body>
-
+        <p v-if="notice" class="notice notice-ok" role="status">{{notice}}</p>
+        <p v-if="loading" class="page-loading" role="status">正在加载…</p>
+        <main class="shell-main">
+          <section v-if="profile.id" class="profile-head">
+            <div class="profile-top">
+              <img
+                class="profile-avatar"
+                :src="image(profile.icon,true)"
+                alt="用户头像"
+                @error="onImageError"
+              />
+              <div>
+                <h2 class="profile-name">{{profile.nickName}}</h2>
+                <p class="muted">{{info.city || '城市未填写'}}</p>
+              </div>
+            </div>
+            <p class="profile-intro">
+              {{info.introduce || '还没有填写简介。'}}
+            </p>
+            <div class="profile-actions">
+              <a
+                v-if="profile.id===user.id"
+                class="btn btn-secondary"
+                href="/info.html"
+                >进入我的主页</a
+              ><button
+                v-else
+                class="btn btn-secondary"
+                type="button"
+                @click="follow"
+                :disabled="following || loading"
+              >
+                {{followed?'取消关注':'关注'}}
+              </button>
+            </div>
+          </section>
+          <section class="page-body">
+            <h2 class="section-title">探店笔记</h2>
+            <p v-if="!loading&&!error&&!posts.length" class="empty">
+              还没有公开笔记。
+            </p>
+            <ul class="plain-list">
+              <li class="entry" v-for="b in posts" :key="b.id">
+                <a class="entry-media" :href="'/blog-detail.html?id='+b.id"
+                  aria-label="查看这篇笔记"
+                  ><img
+                    :src="image(util.splitImages(b.images)[0])"
+                    alt="笔记封面"
+                    @error="onImageError"
+                /></a>
+                <div class="entry-body">
+                  <a class="entry-title" :href="'/blog-detail.html?id='+b.id"
+                    >{{b.title}}</a
+                  >
+                  <p class="entry-meta">{{b.liked || 0}} 赞</p>
+                </div>
+              </li>
+            </ul>
+            <button
+              v-if="posts.length&&!finished"
+              class="btn btn-secondary btn-block"
+              type="button"
+              @click="loadPosts(false)"
+              :disabled="postLoading"
+            >
+              加载更多
+            </button>
+          </section>
+          <section v-if="profile.id && profile.id!==user.id" class="page-body">
+            <h2 class="section-title">共同关注</h2>
+            <p v-if="!loading && !error && !common.length" class="muted">
+              暂无共同关注。
+            </p>
+            <ul class="plain-list">
+              <li v-for="person in common" :key="person.id">
+                <a class="setting-item" :href="'/other-info.html?id='+person.id"
+                  >{{person.nickName}}</a
+                >
+              </li>
+            </ul>
+          </section>
+        </main>
+        <tab-bar :active-btn="0"></tab-bar>
+      </div>
+    </div>
+    <script src="/js/vue.js"></script>
+    <script src="/js/axios.min.js"></script>
+    <script src="/js/common.js"></script>
+    <script src="/js/app.js"></script>
+    <script src="/js/life.js"></script>
+    <script src="/js/other-profile.js"></script>
+  </body>
 </html>

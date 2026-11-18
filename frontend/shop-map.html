@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>附近店铺 · LocalLife</title>
+    <meta
+      name="description"
+      content="LocalLife 城市生活指南：发现各类店铺，查看真实探店资料。"
+    />
+    <meta name="theme-color" content="#f4f1ea" />
+    <link rel="icon" href="/favicon.ico" />
+    <link rel="stylesheet" href="./css/app.css" />
+    <link rel="stylesheet" href="./css/pages.css" />
+    <link rel="stylesheet" href="./css/repairs.css" />
+  </head>
+  <body>
+    <div id="app" v-cloak>
+      <div class="shell">
+        <header class="appbar">
+          <a
+            class="appbar-icon"
+            href="/index.html"
+            @click.prevent="back"
+            aria-label="返回"
+            ><icon name="back"></icon
+          ></a>
+          <h1 class="appbar-title">附近店铺</h1>
+          <a class="appbar-action" href="/index.html">首页</a>
+        </header>
+        <div v-if="error" class="notice notice-danger" role="alert">
+          <p>{{error}}</p>
+          <button class="btn btn-quiet" type="button" @click="error=''">
+            关闭提示
+          </button>
+        </div>
+        <p v-if="notice" class="notice notice-ok" role="status">{{notice}}</p>
+        <p v-if="loading" class="page-loading" role="status">正在加载…</p>
+        <main class="shell-main">
+          <section class="page-body">
+            <p class="muted">
+              按分类与距离找店。距离根据位置资料测算，不代表实际步行路线。
+            </p>
+            <form @submit.prevent="search">
+              <label class="field"
+                ><span class="field-label">店铺分类</span
+                ><select class="input" v-model="typeId" required>
+                  <option value="" disabled>请选择分类</option>
+                  <option v-for="t in types" :key="t.id" :value="t.id">
+                    {{t.name}}
+                  </option>
+                </select></label
+              >
+              <label class="field"
+                ><span class="field-label">查找半径</span
+                ><select class="input" v-model.number="radius">
+                  <option :value="1000">1 公里</option>
+                  <option :value="3000">3 公里</option>
+                  <option :value="5000">5 公里</option>
+                  <option :value="10000">10 公里</option>
+                </select></label
+              >
+              <div class="actions">
+                <button
+                  class="btn btn-secondary"
+                  type="button"
+                  @click="locate"
+                  :disabled="locating"
+                >
+                  {{locating?'定位中…':'使用当前位置'}}
+                </button>
+              </div>
+              <p class="field-hint" role="status">
+                {{locationNote ||
+                '尚未提供位置。可授权定位，也可手动填写坐标。'}}
+              </p>
+              <details>
+                <summary>手动填写位置坐标</summary>
+                <div class="form-grid">
+                  <label class="field"
+                    ><span class="field-label">经度</span
+                    ><input
+                      class="input"
+                      type="number"
+                      step="any"
+                      min="-180"
+                      max="180"
+                      v-model="longitude" /></label
+                  ><label class="field"
+                    ><span class="field-label">纬度</span
+                    ><input
+                      class="input"
+                      type="number"
+                      step="any"
+                      min="-85.05112878"
+                      max="85.05112878"
+                      v-model="latitude"
+                  /></label>
+                </div>
+              </details>
+              <button
+                class="btn btn-primary btn-block"
+                type="submit"
+                :disabled="loading"
+              >
+                查找附近店铺
+              </button>
+            </form>
+            <p v-if="searched" class="field-hint">
+              本次检索：{{searched}}。缺少位置资料的店铺可能不在结果中。
+            </p>
+            <p
+              v-if="searched && !loading && !error && !shops.length"
+              class="empty"
+            >
+              这个范围暂无检索结果，可扩大半径或更换分类。
+            </p>
+            <ul class="plain-list">
+              <li v-for="s in shops" :key="s.id">
+                <a class="shop-row" :href="'/shop-detail.html?id='+s.id"
+                  ><span class="shop-media"
+                    ><img
+                      :src="image(util.splitImages(s.images)[0])"
+                      alt="店铺资料图片"
+                      @error="onImageError" /></span
+                  ><span class="shop-info"
+                    ><span class="shop-name">{{s.name}}</span
+                    ><span class="shop-facts num"
+                      >约 {{Number(s.distance).toFixed(0)}} 米</span
+                    ><span class="shop-address"
+                      >{{s.address || '地址未提供'}}</span
+                    ></span
+                  ></a
+                >
+              </li>
+            </ul>
+            <button
+              v-if="shops.length && !finished"
+              class="btn btn-secondary btn-block"
+              type="button"
+              @click="query(false)"
+              :disabled="loading"
+            >
+              加载更多</button
+            ><a class="inline-link" href="/shop-list.html"
+              >不使用位置，按名称找店</a
+            >
+          </section>
+        </main>
+        <tab-bar :active-btn="2"></tab-bar>
+      </div>
+    </div>
+    <script src="/js/vue.js"></script>
+    <script src="/js/axios.min.js"></script>
+    <script src="/js/common.js"></script>
+    <script src="/js/app.js"></script>
+    <script src="/js/life.js"></script>
+    <script src="/js/nearby.js"></script>
+  </body>
+</html>

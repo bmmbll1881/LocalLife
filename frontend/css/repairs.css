@@ -1,0 +1,202 @@
+/* 基础功能修复：沿用城市生活指南的现有设计 token。 */
+[v-cloak] {
+  display: none;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+button,
+a,
+input,
+select,
+textarea {
+  touch-action: manipulation;
+}
+.appbar-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.notice {
+  margin: var(--space-3) var(--gutter);
+  overflow-wrap: anywhere;
+}
+.notice p + button {
+  margin-top: var(--space-2);
+}
+.page-loading {
+  padding: var(--space-4) var(--gutter);
+  color: var(--muted);
+}
+.page-body {
+  padding: var(--space-5) var(--gutter);
+}
+.page-body > * + * {
+  margin-top: var(--space-4);
+}
+.actions {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  align-items: center;
+}
+.actions > .btn {
+  flex: 1;
+}
+.input {
+  max-width: 100%;
+}
+textarea.input {
+  min-height: 120px;
+  resize: vertical;
+}
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+.form-grid .field {
+  min-width: 0;
+}
+.avatar-row {
+  display: flex;
+  gap: var(--space-4);
+  align-items: center;
+}
+.avatar-row > .field {
+  flex: 1;
+  min-width: 0;
+}
+input[type="file"] {
+  max-width: 100%;
+  width: 100%;
+  min-width: 0;
+  font-size: var(--step--1);
+}
+.plain-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.plain-list .entry {
+  padding-inline: 0;
+}
+.plain-list .entry-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.cover-strip {
+  display: flex;
+  gap: var(--space-2);
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+}
+.cover-strip img {
+  width: 100%;
+  flex: 0 0 100%;
+  max-height: 360px;
+  object-fit: contain;
+  background: var(--surface-2);
+  scroll-snap-align: start;
+}
+.note-content {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.9;
+}
+.inline-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.facts {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+}
+.facts div {
+  display: grid;
+  grid-template-columns: 5em minmax(0, 1fr);
+  gap: var(--space-3);
+}
+.facts dt {
+  color: var(--muted);
+}
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.photo-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+.photo-cell img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.photo-remove {
+  width: 32px;
+  height: 32px;
+}
+.select-shop {
+  display: flex;
+  width: 100%;
+  text-align: left;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+.select-shop[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+}
+.shop-row {
+  color: var(--ink);
+}
+.shop-name,
+.profile-name,
+.detail-name {
+  overflow-wrap: anywhere;
+}
+.message a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.message {
+  padding-inline: 0;
+}
+.budget-output {
+  border-left: 3px solid var(--accent);
+  padding-left: var(--space-4);
+}
+.no-margin {
+  margin: 0;
+}
+.tabs {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.tabs .tab { flex-shrink: 0; }
+.tabs .tab:focus-visible { outline-offset: -3px; }
+.tab {
+  white-space: nowrap;
+}
+.field-hint,
+.entry-meta {
+  overflow-wrap: anywhere;
+}
+
+.tab[aria-pressed="true"] {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}

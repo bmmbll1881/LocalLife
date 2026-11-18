@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>消息 · LocalLife</title>
+    <meta
+      name="description"
+      content="LocalLife 城市生活指南：发现各类店铺，查看真实探店资料。"
+    />
+    <meta name="theme-color" content="#f4f1ea" />
+    <link rel="icon" href="/favicon.ico" />
+    <link rel="stylesheet" href="./css/app.css" />
+    <link rel="stylesheet" href="./css/pages.css" />
+    <link rel="stylesheet" href="./css/repairs.css" />
+  </head>
+  <body>
+    <div id="app" v-cloak>
+      <div class="shell">
+        <header class="appbar">
+          <a
+            class="appbar-icon"
+            href="/index.html"
+            @click.prevent="back"
+            aria-label="返回"
+            ><icon name="back"></icon
+          ></a>
+          <h1 class="appbar-title">消息</h1>
+          <a class="appbar-action" href="/index.html">首页</a>
+        </header>
+        <div v-if="error" class="notice notice-danger" role="alert">
+          <p>{{error}}</p>
+          <button class="btn btn-quiet" type="button" @click="error=''">
+            关闭提示
+          </button>
+        </div>
+        <p v-if="notice" class="notice notice-ok" role="status">{{notice}}</p>
+        <p v-if="loading" class="page-loading" role="status">正在加载…</p>
+        <main class="shell-main">
+          <section class="page-body">
+            <p class="muted">
+              查看笔记收到的点赞与新的关注。这里不提供私信或未读数。
+            </p>
+            <div class="actions">
+              <button
+                class="btn btn-secondary"
+                type="button"
+                @click="load"
+                :disabled="loading"
+              >
+                刷新消息
+              </button>
+            </div>
+            <div class="tabs" role="group" aria-label="消息类型">
+              <button
+                class="tab"
+                type="button"
+                :aria-pressed="tab==='all'"
+                @click="tab='all'"
+              >
+                全部</button
+              ><button
+                class="tab"
+                type="button"
+                :aria-pressed="tab==='like'"
+                @click="tab='like'"
+              >
+                点赞</button
+              ><button
+                class="tab"
+                type="button"
+                :aria-pressed="tab==='follow'"
+                @click="tab='follow'"
+              >
+                关注
+              </button>
+            </div>
+            <p v-if="!loading && !error && !visible.length" class="empty">
+              暂无这类消息。每类最多展示最近 30 条记录。
+            </p>
+            <ul class="plain-list">
+              <li class="message" v-for="m in visible" :key="m.key">
+                <img
+                  class="message-avatar"
+                  :src="image(m.icon,true)"
+                  alt="消息发送者头像"
+                  @error="onImageError"
+                />
+                <div class="message-body">
+                  <p>
+                    <a :href="'/other-info.html?id='+m.userId"
+                      >{{m.nickName || '用户 '+m.userId}}</a
+                    >
+                    {{m.kind==='like' ? '赞了你的笔记' : '关注了你'}}
+                  </p>
+                  <a
+                    v-if="m.kind==='like'"
+                    :href="'/blog-detail.html?id='+m.blogId"
+                    >{{m.title || '查看笔记'}}</a
+                  >
+                  <p class="message-time">{{date(m.time)}}</p>
+                </div>
+              </li>
+            </ul>
+          </section>
+        </main>
+        <tab-bar :active-btn="3"></tab-bar>
+      </div>
+    </div>
+    <script src="/js/vue.js"></script>
+    <script src="/js/axios.min.js"></script>
+    <script src="/js/common.js"></script>
+    <script src="/js/app.js"></script>
+    <script src="/js/life.js"></script>
+    <script src="/js/messages.js"></script>
+  </body>
+</html>

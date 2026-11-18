@@ -1,136 +1,174 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=0">
-  <title>LocalLife</title>
-  <!-- 引入样式 -->
-  <link rel="stylesheet" href="./css/element.css">
-  <link href="./css/main.css" rel="stylesheet">
-  <link href="./css/info.css" rel="stylesheet">
-
-  <style type="text/css">
-
-  </style>
-</head>
-<body>
-<div id="app">
-  <div class="header">
-    <div class="header-back-btn" @click="goBack" ><i class="el-icon-arrow-left"></i></div>
-    <div class="header-title">资料编辑&nbsp;&nbsp;&nbsp;</div>
-  </div>
-  <div class="edit-container">
-    <div class="info-box">
-      <div class="info-item">
-        <div class="info-label">头像</div>
-        <div class="info-btn">
-          <img width="35" :src="user.icon || '/imgs/icons/default-icon.png'" alt="">
-          <div><i class="el-icon-arrow-right"></i></div>
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>编辑资料与密码 · LocalLife</title>
+    <meta
+      name="description"
+      content="LocalLife 城市生活指南，发现各类店铺与真实探店资料。"
+    />
+    <meta name="theme-color" content="#f4f1ea" />
+    <link rel="icon" href="/favicon.ico" />
+    <link rel="stylesheet" href="./css/app.css" />
+    <link rel="stylesheet" href="./css/pages.css" />
+    <link rel="stylesheet" href="./css/repairs.css" />
+  </head>
+  <body>
+    <div id="app" v-cloak>
+      <div class="shell">
+        <header class="appbar">
+          <a
+            class="appbar-icon"
+            href="/index.html"
+            @click.prevent="back"
+            aria-label="返回"
+            ><icon name="back"></icon
+          ></a>
+          <h1 class="appbar-title">编辑资料与密码</h1>
+          <a class="appbar-action" href="/index.html">首页</a>
+        </header>
+        <div v-if="error" class="notice notice-danger" role="alert">
+          <p>{{error}}</p>
+          <button class="btn btn-quiet" type="button" @click="error=''">
+            关闭提示
+          </button>
         </div>
-      </div>
-      <div class="divider"></div>
-      <div class="info-item">
-        <div class="info-label">昵称</div>
-        <div class="info-btn">
-          <div>{{user.nickName}}</div>
-          <div>
-            <i class="el-icon-arrow-right"></i>
-          </div>
-        </div>
-      </div>
-      <div class="divider"></div>
-      <div class="info-item">
-        <div class="info-label">个人介绍</div>
-        <div class="info-btn">
-          <div style="overflow: hidden; width: 150px;text-align: right">{{info.introduce || '介绍一下自己'}}</div>
-          <div>
-            <i class="el-icon-arrow-right"></i>
-          </div>
-        </div>
+        <p v-if="notice" class="notice notice-ok" role="status">{{notice}}</p>
+        <p v-if="loading" class="page-loading" role="status">正在加载…</p>
+        <main class="shell-main">
+          <section v-if="user.id" class="page-body">
+            <div class="avatar-row">
+              <img
+                class="profile-avatar"
+                :src="image(user.icon,true)"
+                alt="当前头像"
+                @error="onImageError"
+              /><label class="field"
+                ><span class="field-label">上传头像</span
+                ><input
+                  type="file"
+                  accept="image/jpeg,image/png,image/gif,image/webp"
+                  @change="uploadAvatar"
+                  :disabled="uploading || saving"
+                /><span class="field-hint"
+                  >最多 10MB，头像上传后立即更新。</span
+                ></label
+              >
+            </div>
+            <form @submit.prevent="save">
+              <label class="field"
+                ><span class="field-label">昵称</span
+                ><input
+                  class="input"
+                  v-model.trim="form.nickName"
+                  maxlength="32"
+                  required
+                  autocomplete="nickname" /></label
+              ><label class="field"
+                ><span class="field-label">城市</span
+                ><input
+                  class="input"
+                  v-model.trim="form.city"
+                  maxlength="64"
+                  autocomplete="address-level2" /></label
+              ><label class="field"
+                ><span class="field-label">个人简介</span
+                ><textarea
+                  class="input"
+                  v-model="form.introduce"
+                  maxlength="128"
+                ></textarea>
+              </label>
+              <div class="form-grid">
+                <label class="field"
+                  ><span class="field-label">性别</span
+                  ><select class="input" v-model="form.gender">
+                    <option value="" disabled>未设置</option>
+                    <option :value="0">男</option>
+                    <option :value="1">女</option>
+                  </select></label
+                ><label class="field"
+                  ><span class="field-label">生日</span
+                  ><input
+                    class="input"
+                    type="date"
+                    v-model="form.birthday"
+                    :max="today"
+                    :required="hasBirthday"
+                /></label>
+              </div>
+              <p class="field-hint">
+                性别和生日可不填写；已设置的值目前支持修改，不支持清空。
+              </p>
+              <button
+                class="btn btn-primary btn-block"
+                type="submit"
+                :disabled="saving || uploading"
+              >
+                {{saving?'保存中…':'保存资料'}}
+              </button>
+            </form>
+          </section>
+          <section v-if="user.id" class="page-body">
+            <h2 class="section-title">修改密码</h2>
+            <p class="muted">
+              新密码为 8–64
+              位，须含字母和数字。尚未设置密码的账号可在登录页使用验证码重置。
+            </p>
+            <form @submit.prevent="changePassword">
+              <label class="field"
+                ><span class="field-label">原密码</span
+                ><input
+                  class="input"
+                  type="password"
+                  v-model="password.oldPassword"
+                  required
+                  autocomplete="current-password" /></label
+              ><label class="field"
+                ><span class="field-label">新密码</span
+                ><input
+                  class="input"
+                  type="password"
+                  v-model="password.newPassword"
+                  minlength="8"
+                  maxlength="64"
+                  required
+                  autocomplete="new-password" /></label
+              ><label class="field"
+                ><span class="field-label">确认新密码</span
+                ><input
+                  class="input"
+                  type="password"
+                  v-model="password.confirm"
+                  minlength="8"
+                  maxlength="64"
+                  required
+                  autocomplete="new-password" /></label
+              ><button
+                class="btn btn-secondary btn-block"
+                type="submit"
+                :disabled="changing"
+              >
+                {{changing?'正在修改…':'修改密码'}}
+              </button>
+            </form>
+            <a class="inline-link" href="/login.html?mode=reset"
+              >使用验证码重置密码</a
+            >
+          </section>
+        </main>
+        <tab-bar :active-btn="4"></tab-bar>
       </div>
     </div>
-    <div class="info-box">
-      <div class="info-item">
-        <div class="info-label">性别</div>
-        <div class="info-btn">
-          <div>{{info.gender || '选择'}}</div>
-          <div><i class="el-icon-arrow-right"></i></div>
-        </div>
-      </div>
-      <div class="divider"></div>
-      <div class="info-item">
-        <div class="info-label">城市</div>
-        <div class="info-btn">
-          <div>{{info.city || '选择'}}</div>
-          <div><i class="el-icon-arrow-right"></i></div>
-        </div>
-      </div>
-      <div class="divider"></div>
-      <div class="info-item">
-        <div class="info-label">生日</div>
-        <div class="info-btn">
-          <div>{{info.birthday || '添加'}}</div>
-          <div><i class="el-icon-arrow-right"></i></div>
-        </div>
-      </div>
-    </div>
-
-    <div class="info-box">
-      <div class="info-item">
-        <div class="info-label">我的积分</div>
-        <div class="info-btn">
-          <div>查看积分</div>
-          <div><i class="el-icon-arrow-right"></i></div>
-        </div>
-      </div>
-      <div class="divider"></div>
-      <div class="info-item">
-        <div class="info-label">会员等级</div>
-        <div class="info-btn">
-          <div><a href="javascript:void(0)">成为VIP尊享特权</a></div>
-          <div><i class="el-icon-arrow-right"></i></div>
-        </div>
-      </div>
-    </div>
-  </div>
-  <foot-bar :active-btn="4"></foot-bar>
-</div>
-<script src="./js/vue.js"></script>
-<script src="./js/axios.min.js"></script>
-<!-- 引入组件库 -->
-<script src="./js/element.js"></script>
-<script src="./js/common.js"></script>
-<script src="./js/footer.js"></script>
-<script>
-
-  const app = new Vue({
-    el: "#app",
-    data: {
-      user: "",
-      info: {},
-    },
-    created() {
-      this.checkLogin();
-    },
-    methods: {
-      checkLogin() {
-        // 查询用户信息
-        axios.get("/user/me")
-        .then(({data}) => {
-          this.user = data;
-          this.info = JSON.parse(sessionStorage.getItem("userInfo")) || {}
-        })
-        .catch(err => {
-          this.$message.error(err);
-          setTimeout(() => location.href = "login.html", 1000)
-        })
-      },
-      goBack(){
-        history.back();
-      }
-    },
-
-  })
-</script>
-</body>
+    <script src="/js/vue.js"></script>
+    <script src="/js/axios.min.js"></script>
+    <script src="/js/common.js"></script>
+    <script src="/js/app.js"></script>
+    <script src="/js/life.js"></script>
+    <script src="/js/profile-edit.js"></script>
+  </body>
 </html>

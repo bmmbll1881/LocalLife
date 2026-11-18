@@ -1,104 +1,244 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=0">
-  <title>LocalLife · 商铺资料</title>
-  <link rel="stylesheet" href="./css/element.css">
-  <link rel="stylesheet" href="./css/shop-detail.css">
-  <link rel="stylesheet" href="./css/main.css">
-</head>
-<body>
-<div id="app">
-  <div class="header">
-    <div class="header-back-btn" @click="goBack"><i class="el-icon-arrow-left"></i></div>
-    <div class="header-title">商铺资料</div>
-  </div>
-  <div class="top-bar"></div>
-  <div class="shop-info-box">
-    <div class="shop-title">{{shop.name}}</div>
-    <div class="shop-rate">
-      <el-rate disabled :value="(shop.score || 0) / 10" text-color="#F63" show-score></el-rate>
-      <span>{{shop.comments || 0}} 条资料记录</span>
-    </div>
-    <div class="shop-rate-info">人均参考：￥{{shop.avgPrice == null ? '未提供' : shop.avgPrice}}</div>
-    <div class="shop-images">
-      <div v-for="(image,i) in shop.images" :key="i"><img :src="image" alt="商铺图片"></div>
-    </div>
-    <div class="shop-address"><i class="el-icon-map-location"></i><span>{{shop.address}}</span></div>
-  </div>
-  <div class="shop-divider"></div>
-  <div class="shop-open-time">
-    <span><i class="el-icon-watch"></i></span><div>营业时间</div><div>{{shop.openHours || '资料未提供'}}</div>
-  </div>
-  <div class="shop-divider"></div>
-  <div class="shop-voucher">
-    <div><span class="voucher-icon">券</span><span style="font-weight:bold">优惠资料</span></div>
-    <div v-if="!vouchers.length" class="voucher-meta">暂无已上架优惠资料</div>
-    <div class="voucher-box" v-for="voucher in vouchers" :key="voucher.id">
-      <div class="voucher-circle"><div class="voucher-b"></div><div class="voucher-b"></div><div class="voucher-b"></div></div>
-      <div class="voucher-left">
-        <div class="voucher-title">{{voucher.title}}</div>
-        <div class="voucher-subtitle">{{voucher.subTitle}}</div>
-        <div class="voucher-price">资料记载券成本 ￥{{util.formatPrice(voucher.payValue)}} · 抵扣额 ￥{{util.formatPrice(voucher.actualValue)}}</div>
-        <div class="voucher-meta" style="white-space:pre-line">{{formatRules(voucher.rules)}}</div>
-        <div class="voucher-validity">{{validityText(voucher)}}</div>
-        <div class="voucher-meta">仅供决策参考，使用资格未核验；本项目不提供购买、支付或领券。</div>
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>店铺资料 · LocalLife</title>
+    <meta
+      name="description"
+      content="LocalLife 城市生活指南，发现各类店铺与真实探店资料。"
+    />
+    <meta name="theme-color" content="#f4f1ea" />
+    <link rel="icon" href="/favicon.ico" />
+    <link rel="stylesheet" href="./css/app.css" />
+    <link rel="stylesheet" href="./css/pages.css" />
+    <link rel="stylesheet" href="./css/repairs.css" />
+  </head>
+  <body>
+    <div id="app" v-cloak>
+      <div class="shell">
+        <header class="appbar">
+          <a
+            class="appbar-icon"
+            href="/index.html"
+            @click.prevent="back"
+            aria-label="返回"
+            ><icon name="back"></icon
+          ></a>
+          <h1 class="appbar-title">店铺资料</h1>
+          <a class="appbar-action" href="/index.html">首页</a>
+        </header>
+        <div v-if="error" class="notice notice-danger" role="alert">
+          <p>{{error}}</p>
+          <button class="btn btn-quiet" type="button" @click="error=''">
+            关闭提示
+          </button>
+        </div>
+        <p v-if="notice" class="notice notice-ok" role="status">{{notice}}</p>
+        <p v-if="loading" class="page-loading" role="status">正在加载…</p>
+        <main class="shell-main">
+          <div v-if="shop.id">
+            <div class="cover-strip" aria-label="店铺资料图片">
+              <img
+                v-for="(src,i) in covers"
+                :key="i"
+                :src="image(src)"
+                alt="店铺资料图片"
+                @error="onImageError"
+              />
+            </div>
+            <section class="page-body">
+              <h2 class="detail-name">{{shop.name}}</h2>
+              <dl class="facts">
+                <div>
+                  <dt>分类</dt>
+                  <dd>{{typeName || '分类未记录'}}</dd>
+                </div>
+                <div>
+                  <dt>地址</dt>
+                  <dd>{{shop.address || '未提供'}}</dd>
+                </div>
+                <div>
+                  <dt>营业时间</dt>
+                  <dd>{{shop.openHours || '未提供，请向店铺确认'}}</dd>
+                </div>
+                <div>
+                  <dt>参考消费</dt>
+                  <dd>
+                    {{shop.avgPrice ? '￥'+shop.avgPrice+'（资料记录）' :
+                    '未提供'}}
+                  </dd>
+                </div>
+              </dl>
+              <p class="field-hint">
+                资料价格的计价口径及当前营业情况请向店铺确认，不能据此承诺实际费用。
+              </p>
+              <a class="inline-link" :href="'/blog-edit.html?shopId='+shop.id"
+                >记录这家店的体验</a
+              >
+            </section>
+            <section class="page-body">
+              <h2 class="section-title">优惠资料</h2>
+              <p v-if="voucherError" class="notice-danger" role="alert">
+                {{voucherError}}
+              </p>
+              <p v-else-if="!vouchers.length" class="muted">
+                暂无已上架优惠资料。
+              </p>
+              <article class="voucher" v-for="v in vouchers" :key="v.id">
+                <h3>{{v.title}}</h3>
+                <p>{{v.subTitle}}</p>
+                <p>
+                  资料成本 ￥{{money(v.payValue)}} · 抵扣额
+                  ￥{{money(v.actualValue)}}
+                </p>
+                <p class="note-content">{{v.rules || '使用规则未提供'}}</p>
+                <p class="field-hint">{{validity(v.validity)}}</p>
+                <p class="field-hint">
+                  {{v.beginTime || '起始日期未知'}} — {{v.endTime ||
+                  '结束日期未知'}}
+                </p>
+                <p class="field-hint">
+                  来源 {{v.source.reference}} · 更新
+                  {{date(v.source.updatedAt)}}
+                </p>
+                <ul>
+                  <li
+                    v-for="(text,i) in v.limitations"
+                    :key="i"
+                    class="field-hint"
+                  >
+                    {{text}}
+                  </li>
+                </ul>
+              </article>
+            </section>
+            <section class="page-body">
+              <h2 class="section-title">费用情景计算</h2>
+              <p class="muted">
+                填写你假设的消费总额，仅做整数金额计算；不代表店铺报价，不提供交易。
+              </p>
+              <form
+                @submit.prevent="calculate"
+                @input="estimate=null"
+                @change="estimate=null"
+              >
+                <div class="form-grid">
+                  <label class="field"
+                    ><span class="field-label">原始总额（元）</span
+                    ><input
+                      class="input"
+                      v-model.trim="bill"
+                      inputmode="decimal"
+                      required
+                      placeholder="填写假设总额" /></label
+                  ><label class="field"
+                    ><span class="field-label">分摊人数</span
+                    ><input
+                      class="input"
+                      type="number"
+                      v-model.number="people"
+                      min="1"
+                      max="1000"
+                      step="1"
+                      required
+                  /></label>
+                </div>
+                <label class="field"
+                  ><span class="field-label">使用的优惠资料</span
+                  ><select
+                    class="input"
+                    v-model="voucherId"
+                    :disabled="Boolean(voucherError)"
+                  >
+                    <option value="">不使用优惠</option>
+                    <option v-for="v in vouchers" :key="v.id" :value="v.id">
+                      {{v.title}}
+                    </option>
+                  </select></label
+                ><label v-if="voucherId" class="checkline"
+                  ><input
+                    type="checkbox"
+                    v-model="conditions"
+                  />我仅假设满足资料中的全部适用条件，该假设未经店铺核验。</label
+                ><button
+                  class="btn btn-secondary btn-block"
+                  type="submit"
+                  :disabled="calculating"
+                >
+                  {{calculating?'计算中…':'计算情景费用'}}
+                </button>
+              </form>
+              <div v-if="estimate" class="budget-output" role="status">
+                <p>{{estimate.message}}</p>
+                <p v-if="estimate.estimatedAmount!==undefined">
+                  预计总额：￥{{money(estimate.estimatedAmount)}}
+                </p>
+                <p v-if="estimate.perPersonAmount!==undefined">
+                  每人均摊：￥{{money(estimate.perPersonAmount)}}（向上取整至分）
+                </p>
+                <ul>
+                  <li v-for="(text,i) in estimate.assumptions" :key="'a'+i">
+                    {{text}}
+                  </li>
+                  <li v-for="(text,i) in estimate.limitations" :key="'l'+i">
+                    {{text}}
+                  </li>
+                </ul>
+              </div>
+            </section>
+            <section class="page-body">
+              <h2 class="section-title">探店内容来源</h2>
+              <p class="muted">
+                以下是用户记录，不是店铺承诺；未接入评论数据。
+              </p>
+              <p v-if="evidenceError" role="alert">{{evidenceError}}</p>
+              <p v-else-if="!evidence.length" class="empty">
+                暂无可引用的探店笔记。
+              </p>
+              <ul class="plain-list">
+                <li class="entry" v-for="item in evidence" :key="item.id">
+                  <div class="entry-body">
+                    <a class="inline-link" :href="item.source.url"
+                      >{{item.title}}</a
+                    >
+                    <p class="note-content">{{item.excerpt}}</p>
+                    <p class="entry-meta">
+                      {{item.author.nickName || '作者未提供'}} ·
+                      {{item.source.reference}} ·
+                      {{date(item.source.updatedAt)}}
+                    </p>
+                  </div>
+                </li>
+              </ul>
+              <button
+                v-if="!evidenceFinished&&evidence.length"
+                class="btn btn-secondary btn-block"
+                type="button"
+                @click="loadEvidence(false)"
+                :disabled="evidenceLoading"
+              >
+                加载更多来源
+              </button>
+            </section>
+          </div>
+          <section v-if="!loading&&error" class="page-body">
+            <button class="btn btn-secondary" type="button" @click="load">
+              重新加载
+            </button>
+          </section>
+        </main>
+        <tab-bar :active-btn="0"></tab-bar>
       </div>
     </div>
-  </div>
-  <div class="shop-divider"></div>
-  <div class="shop-comments">
-    <div class="comments-head"><div>探店内容来源</div></div>
-    <p v-if="!evidence.length">暂无可引用的探店笔记</p>
-    <div v-for="item in evidence" :key="item.id" class="comment-box">
-      <div class="comment-info">
-        <div class="comment-user"><a :href="item.source.url">{{item.title}}</a></div>
-        <p>{{item.excerpt}}</p>
-        <div class="voucher-meta">作者：{{item.author.nickName}} · 用户观点，未经商户核验</div>
-      </div>
-    </div>
-  </div>
-  <div class="copyright">LocalLife · 本地生活智能决策助手</div>
-</div>
-<script src="./js/vue.js"></script>
-<script src="./js/axios.min.js"></script>
-<script src="./js/element.js"></script>
-<script src="./js/common.js"></script>
-<script>
-  const app = new Vue({
-    el: '#app',
-    data: {util, shop: {}, vouchers: [], evidence: []},
-    created() {
-      const shopId = util.getUrlParam('id');
-      this.queryShop(shopId);
-      this.queryVouchers(shopId);
-      this.queryEvidence(shopId);
-    },
-    methods: {
-      goBack() { history.back(); },
-      queryShop(id) {
-        axios.get('/shop/' + encodeURIComponent(id))
-          .then(({data}) => { data.images = (data.images || '').split(',').filter(Boolean); this.shop = data; })
-          .catch(error => this.$message.error(error));
-      },
-      queryVouchers(id) {
-        axios.get('/voucher/list/' + encodeURIComponent(id))
-          .then(({data}) => { this.vouchers = data || []; })
-          .catch(error => this.$message.error(error));
-      },
-      queryEvidence(id) {
-        axios.get('/shop/' + encodeURIComponent(id) + '/evidence')
-          .then(({data}) => { this.evidence = data.items || []; })
-          .catch(error => this.$message.error(error));
-      },
-      formatRules(rules) { return (rules || '使用规则未提供').replace(/\\n/g, '\n'); },
-      validityText(voucher) {
-        const labels = {expired: '资料已过期', upcoming: '尚未进入有效期', within_window: '处于资料记载的有效期内，适用资格仍需核验', unknown: '有效期未提供'};
-        return labels[voucher.validity] || '使用条件待核验';
-      }
-    }
-  });
-</script>
-</body>
+    <script src="/js/vue.js"></script>
+    <script src="/js/axios.min.js"></script>
+    <script src="/js/common.js"></script>
+    <script src="/js/app.js"></script>
+    <script src="/js/life.js"></script>
+    <script src="/js/shop-detail.js"></script>
+  </body>
 </html>
