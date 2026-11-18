@@ -163,6 +163,7 @@ uv run pytest tests -q
 - `.\.venv\Scripts\python.exe -m unittest discover -s tests/agent -p "test_*.py" -v`：50 tests，OK；与上条中的 Agent 用例重叠，不累加为新的用例总数。
 - `uv lock --check`：通过。前三个提交分别导出到独立临时目录，补验账号 21 项、基础页面 2 项及 12 个 JS 语法检查、Agent 50 项与锁文件检查，均通过；未将这些定向结果冒充每个提交的全量回归。
 - 13:11 UI 记录的 `acb1fe…` 哈希与 `acceptance_report_unchanged` 原值保留，仅描述当轮快照；13:16 的 `b08fef…` 已替代该快照，阶段 0 又生成了上文列明时间和完整哈希的新报告。替代关系见 `reports/basic-ui-repair-results.json` 的 `acceptance_report_history`。
+- 哈希口径：以上 SHA256 按 Windows 工作区文件原始字节计算（CRLF）。Git 存储的 LF 版本 SHA256 为 `12017069f777793d0ace2fa4936512c8ea50f8160261767e718c46406bd5e35e`；已逐字节核对，两者仅换行形式不同。跨平台核对应使用相应口径，不能直接将 Git blob 与 Windows 文件字节哈希比较。
 - 本轮结果与提交文件清单见 [baseline-freeze-results.json](reports/baseline-freeze-results.json)。已有浏览器截图和联调记录作为历史证据保留，本轮没有重新执行浏览器验收、真实 Agent 联调或静态页面验收器，也未修改断言或 Agent 行为。
 
 ### 五宽度浏览器验收（2026-11-18）

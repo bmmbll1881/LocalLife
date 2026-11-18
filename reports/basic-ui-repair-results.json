@@ -76,7 +76,9 @@
       "timezone": "Asia/Shanghai",
       "sha256": "d7c48f27b20f0626e8d143ce7b107b65e99ddea17b96c50a182eeef9a78a3b8d",
       "command": "uv run pytest tests -q",
-      "reason": "Stage 0 full rerun replaced the 13:16 report; no historical browser checks were rerun."
+      "reason": "Stage 0 full rerun replaced the 13:16 report; no historical browser checks were rerun.",
+      "sha256_basis": "Windows working-tree raw bytes (CRLF)",
+      "git_lf_blob_sha256": "12017069f777793d0ace2fa4936512c8ea50f8160261767e718c46406bd5e35e"
     }
   }
 }

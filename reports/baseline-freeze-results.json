@@ -43,7 +43,10 @@
       "mysql_version": "8.0.40"
     },
     "cleanup_entries": 108,
-    "isolated_cleanup_ok": true
+    "isolated_cleanup_ok": true,
+    "sha256_basis": "Windows working-tree raw bytes (CRLF)",
+    "git_lf_blob_sha256": "12017069f777793d0ace2fa4936512c8ea50f8160261767e718c46406bd5e35e",
+    "git_lf_normalized_content_matches": true
   },
   "evidence_correction": {
     "original_ui_snapshot_sha256": "acb1fe7291839fe92c06901916b6219b935875324109033ce5a7e2e28a2ebf7b",
@@ -320,5 +323,16 @@
     "scripts/redis-common.ps1",
     "scripts/start-backend.ps1",
     "scripts/start-redis.ps1"
-  ]
+  ],
+  "final_verification_note": {
+    "initial_check": "Failed: directly compared Windows CRLF file SHA256 with Git LF blob SHA256. This was an invalid comparison, not a test failure or a content mismatch.",
+    "corrected_check": "Compare working raw bytes to recorded working SHA256, Git blob to recorded LF SHA256, and normalized bytes for content equality.",
+    "record_commit_sha": "c1f075b",
+    "followup_files": [
+      "README.md",
+      "reports/basic-ui-repair-results.json",
+      "reports/baseline-freeze-results.json"
+    ],
+    "reason_for_followup": "Clarify discovered hash basis without amending existing commits."
+  }
 }
