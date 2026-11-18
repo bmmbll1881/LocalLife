@@ -1,0 +1,202 @@
+{
+  "scope": "non_agent_followups_password_lock_open_graph_redis_port_browser_password_change",
+  "result": "passed_functional_checks",
+  "commands": [
+    {
+      "command": "uv run pytest tests/test_account_acceptance.py -q",
+      "result": "26 passed in 12.78s",
+      "exit_code": 0
+    },
+    {
+      "command": "uv run pytest tests/test_frontend_basic.py -q",
+      "result": "3 passed in 1.30s",
+      "exit_code": 0
+    },
+    {
+      "command": "uv run pytest tests/test_start_backend.py -q",
+      "result": "15 passed in 4.42s",
+      "exit_code": 0
+    },
+    {
+      "command": "uv run pytest tests -q",
+      "result": "179 passed, 75 subtests passed in 53.81s",
+      "exit_code": 0
+    }
+  ],
+  "password_lock": {
+    "failure_key": "login:password:failures:<phone>",
+    "serialization_key": "lock:login:password:<phone>",
+    "threshold": 5,
+    "ttl_seconds": 900,
+    "counter_expiry": "TTL is refreshed only on an actual incorrect password before lock; blocked attempts never extend it.",
+    "success": "Successful password login deletes the counter.",
+    "unchanged_contracts": [
+      "Verification-code login bypasses password lock and does not clear the lock.",
+      "Unknown account retains its original message."
+    ],
+    "test_isolation": "Existing per-case temporary MySQL schemas and locallife:acceptance:<uuid>: Redis namespaces."
+  },
+  "open_graph": {
+    "pages": 12,
+    "static_properties": [
+      "og:title",
+      "og:description",
+      "og:image"
+    ],
+    "image": "/imgs/icons/default-icon.png",
+    "image_source": "Existing on-site PNG icon; no merchant photo fabricated.",
+    "test": "HTMLParser reads HTML source, asserts all three tags non-empty, checks all 12 pages and local image existence."
+  },
+  "redis_port": {
+    "precedence": [
+      "Explicit -RedisPort",
+      "Root .env REDIS_PORT",
+      "56379 when missing or invalid"
+    ],
+    "child_environment": "Resolved value is passed as REDIS_PORT to uvicorn; original environment value is restored afterward.",
+    "compatibility": "Windows PowerShell 5.1 and ASCII source verified.",
+    "test_cases": 14,
+    "parser_test": 1,
+    "test_execution": "Real preflight source executed in temporary script directories; never starts Redis or uvicorn."
+  },
+  "browser_password_flow": {
+    "status": "passed_real_browser_form_flow",
+    "engine": "T3 Code built-in browser, incognito profile",
+    "setup_command": ".\\.venv\\Scripts\\python.exe \"$env:TEMP\\locallife-password-browser-server.py\"",
+    "setup": "Temporary harness reuses tests.conftest.ctx for real isolated MySQL/Redis and serves the app over uvicorn HTTP port 18082 with the fixture-owned service. Only an isolated test account is seeded.",
+    "operations": [
+      "preview_open",
+      "preview_evaluate: fill real DOM inputs, dispatch input events, click form submit and logout buttons",
+      "preview_wait_for: actual UI notice/error and final index URL",
+      "preview_evaluate: collect redacted XHR response trace and signed-in state",
+      "t3_preview_close"
+    ],
+    "observed": {
+      "signedIn": true,
+      "trace": [
+        {
+          "error": null,
+          "method": "POST",
+          "status": 200,
+          "success": true,
+          "url": "/api/user/login"
+        },
+        {
+          "error": null,
+          "method": "PUT",
+          "status": 200,
+          "success": true,
+          "url": "/api/user/password"
+        },
+        {
+          "error": "手机号或密码不正确",
+          "method": "POST",
+          "status": 200,
+          "success": false,
+          "url": "/api/user/login"
+        },
+        {
+          "error": null,
+          "method": "POST",
+          "status": 200,
+          "success": true,
+          "url": "/api/user/login"
+        }
+      ],
+      "url": "http://localhost:18082/index.html"
+    },
+    "change_notice": "密码已修改。",
+    "logout_confirmed": true,
+    "old_password_error": "手机号或密码不正确",
+    "screenshots": {
+      "status": "not_obtained",
+      "attempts": 2,
+      "error": "The browser is not producing screenshot frames. For a desktop tab, show or restore the T3 Code window and try again."
+    },
+    "automation_recoveries": [
+      {
+        "operation": "wait_for /info.html after initial login",
+        "result": "Timed out after 15000ms; inspected actual URL and confirmed successful login redirects to /index.html."
+      },
+      {
+        "operation": "wait_for /login.html after logout",
+        "result": "Timed out after 10000ms; inspected actual URL and cleared token, confirmed logout redirects to /index.html."
+      }
+    ],
+    "unrelated_observation": "The empty isolated fixture homepage displayed a note-list load warning. Password forms, account identity and all four requested authentication responses were verified; no homepage fix was made in this scope.",
+    "cleanup": {
+      "stopped": true,
+      "cleanup": [
+        {
+          "database": "locallife_accept_b8c4cbaad63c41dd",
+          "redis_prefix": "locallife:acceptance:b8c4cbaad63c41dd:",
+          "redis_remaining": 0,
+          "database_dropped": true
+        }
+      ]
+    }
+  },
+  "test_failures": [],
+  "not_performed": [
+    "Cross-browser or real-device verification",
+    "Static audit_page.py rerun or changes",
+    "Agent development or permission/session changes",
+    "Push"
+  ],
+  "agent_freeze": "No changes under app/agent/** or to Agent tests, tools, LangGraph, models, sessions or permissions.",
+  "checked_at": "2026-11-18T14:11:35.216008+08:00",
+  "acceptance": {
+    "finished_at": "2026-11-18T14:06:04.248480",
+    "timezone": "Asia/Shanghai",
+    "scope": "decision_support_without_transactions",
+    "environment": {
+      "scope": "decision_support_without_transactions",
+      "redis_version": "5.0.14.1",
+      "redis_endpoint": "127.0.0.1:56379",
+      "storage": "Real MySQL, real namespaced Windows Redis, FastAPI ASGI TestClient",
+      "mysql_version": "8.0.40"
+    },
+    "passed": 111,
+    "failed": 0,
+    "working_tree_crlf_sha256": "c46cf76efa772d1ddf2d78d547ac98171aca0a2c388b7aac4a07da53586d05b1",
+    "git_lf_blob_sha256": "d273689bbc7fec8ed6906d0e92ce407da59405301b235ef252fb61e70668bb0a",
+    "cleanup_entries": 113,
+    "cleanup_ok": true
+  },
+  "functional_commits": [
+    {
+      "sha": "0ebd6fb47fb4f4472ed7e3ad5ec05b87d2aa6f30",
+      "files": [
+        "app/auth.py",
+        "tests/test_account_acceptance.py"
+      ]
+    },
+    {
+      "sha": "816aab12d6d6ce77cfbc66bd9eca6b71402bf724",
+      "files": [
+        "frontend/blog-detail.html",
+        "frontend/blog-edit.html",
+        "frontend/index.html",
+        "frontend/info-edit.html",
+        "frontend/info.html",
+        "frontend/login.html",
+        "frontend/login2.html",
+        "frontend/messages.html",
+        "frontend/other-info.html",
+        "frontend/shop-detail.html",
+        "frontend/shop-list.html",
+        "frontend/shop-map.html",
+        "tests/test_frontend_basic.py"
+      ]
+    },
+    {
+      "sha": "819dc242d81b21e38c698afc0c42da6c816502d8",
+      "files": [
+        "scripts/redis-common.ps1",
+        "scripts/start-backend.ps1",
+        "tests/test_start_backend.py"
+      ]
+    }
+  ],
+  "agent_freeze_verified": true
+}

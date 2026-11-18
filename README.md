@@ -15,7 +15,7 @@ README 是唯一项目主文档，统一维护范围、运行方式、验收、�
 - 当前代码没有 LangGraph、多 Agent、智能会话或 Agent 评估实现，不能把规划写成已完成。
 - 用户、商铺、图文笔记、点赞、关注、Feed、图片等已有基础继续保留，前端以必要修复为主。
 - 优惠券只是决策资料，`type=0/1` 表示普通/限时资料，不包含库存或交易能力。
-- 当前业务验收记录为 **106 项通过、0 失败**，结果见 [acceptance-results.json](reports/acceptance-results.json)。阶段 0 全量命令 `uv run pytest tests -q` 于 2026-11-18 执行，合计 **158 passed、75 subtests passed**；其中该报告仅统计约定业务范围的 106 项，不包含独立 Agent 单测和基础页面增量测试。报告 `finished_at=2026-11-18T13:50:10.611131`（本机 Asia/Shanghai），SHA256 为 `d7c48f27b20f0626e8d143ce7b107b65e99ddea17b96c50a182eeef9a78a3b8d`。历史交易范围的 81 项结果不再充当当前验收基线。
+- 当前业务验收记录为 **111 项通过、0 失败**，结果见 [acceptance-results.json](reports/acceptance-results.json)。2026-11-18 非 Agent 遗留项全量命令 `uv run pytest tests -q` 合计 **179 passed、75 subtests passed**；业务报告仅统计约定业务范围，不包含 Agent 单测、基础页面和启动脚本测试。报告 `finished_at=2026-11-18T14:06:04.248480`（本机 Asia/Shanghai），Windows CRLF 文件 SHA256 为 `c46cf76efa772d1ddf2d78d547ac98171aca0a2c388b7aac4a07da53586d05b1`，Git LF blob SHA256 为 `d273689bbc7fec8ed6906d0e92ce407da59405301b235ef252fb61e70668bb0a`。历史交易范围的 81 项结果不再充当当前验收基线。
 - 2026-11-18 已补齐消息、附近与其余基础页面，修复分类搜索、服务端排序、头像路径与会话同步；定位为覆盖各类店铺的“城市生活指南”。13:11 基础页面修复轮次仅运行新增 2 项回归及隔离真实 MySQL/Redis 浏览器操作，未在该轮次重跑全量测试；结果见 `reports/basic-ui-repair-results.json`。后续 13:16 和阶段 0 已执行全量测试，不能将“未重跑”延伸到后续轮次。跨浏览器与真实设备定位仍未验收。
 - **Agent 开发整体暂停，由用户本人后续推进**：阶段 0 仅验证并原样提交已有 Agent 契约、工具及测试，不增加功能。
 
@@ -79,7 +79,9 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start-backend.ps1
 powershell -ExecutionPolicy Bypass -File .\scripts\start-backend.ps1 -StartRedis
 ```
 
-`-StartRedis` 在 `127.0.0.1:56379` 已有监听时直接复用该实例，不会重复启动，也不会停止别人的进程；自动拉起的实例由本脚本负责，在后端退出时停止。两种方式都只用于本地开发。
+`start-backend.ps1` 的 Redis 端口优先使用显式 `-RedisPort`，否则读取项目根 `.env` 的 `REDIS_PORT`；缺失、非整数或不在 1–65535 范围内时使用 56379。选定端口同时传给 Python 子进程，脚本退出时恢复调用者的 `REDIS_PORT` 环境变量。
+
+`-StartRedis` 在选定端口已有监听时直接复用该实例，不会重复启动，也不会停止别人的进程；自动拉起的实例由本脚本负责，在后端退出时停止。两种方式都只用于本地开发。
 
 页面 `http://127.0.0.1:8081`，API 文档 `/docs`，健康检查 `/api/health`。Ctrl+C 停止，无独立前端服务。
 
@@ -162,9 +164,17 @@ uv run pytest tests -q
 - `uv run pytest tests -q`：158 passed、75 subtests passed；业务报告单独记录 106 passed、0 failed。
 - `.\.venv\Scripts\python.exe -m unittest discover -s tests/agent -p "test_*.py" -v`：50 tests，OK；与上条中的 Agent 用例重叠，不累加为新的用例总数。
 - `uv lock --check`：通过。前三个提交分别导出到独立临时目录，补验账号 21 项、基础页面 2 项及 12 个 JS 语法检查、Agent 50 项与锁文件检查，均通过；未将这些定向结果冒充每个提交的全量回归。
-- 13:11 UI 记录的 `acb1fe…` 哈希与 `acceptance_report_unchanged` 原值保留，仅描述当轮快照；13:16 的 `b08fef…` 已替代该快照，阶段 0 又生成了上文列明时间和完整哈希的新报告。替代关系见 `reports/basic-ui-repair-results.json` 的 `acceptance_report_history`。
-- 哈希口径：以上 SHA256 按 Windows 工作区文件原始字节计算（CRLF）。Git 存储的 LF 版本 SHA256 为 `12017069f777793d0ace2fa4936512c8ea50f8160261767e718c46406bd5e35e`；已逐字节核对，两者仅换行形式不同。跨平台核对应使用相应口径，不能直接将 Git blob 与 Windows 文件字节哈希比较。
+- 13:11 UI 记录的 `acb1fe…` 哈希与 `acceptance_report_unchanged` 原值保留，仅描述当轮快照；13:16 的 `b08fef…` 已替代该快照，阶段 0 生成了 `finished_at=2026-11-18T13:50:10.611131`、Windows SHA256 为 `d7c48f27b20f0626e8d143ce7b107b65e99ddea17b96c50a182eeef9a78a3b8d` 的历史快照，后被本轮非 Agent 修复全量报告替代。替代关系见 `reports/basic-ui-repair-results.json` 的 `acceptance_report_history`。
+- 阶段 0 历史哈希口径：该快照按 Windows 工作区文件原始字节计算（CRLF）。其 Git LF 版本 SHA256 为 `12017069f777793d0ace2fa4936512c8ea50f8160261767e718c46406bd5e35e`；已逐字节核对，两者仅换行形式不同。跨平台核对应使用相应口径，不能直接将 Git blob 与 Windows 文件字节哈希比较。
 - 本轮结果与提交文件清单见 [baseline-freeze-results.json](reports/baseline-freeze-results.json)。已有浏览器截图和联调记录作为历史证据保留，本轮没有重新执行浏览器验收、真实 Agent 联调或静态页面验收器，也未修改断言或 Agent 行为。
+
+### 非 Agent 遗留项修复（2026-11-18）
+
+- 密码连续错误 5 次后，该手机号的密码登录锁定 15 分钟；锁定期间统一返回“尝试次数过多，请稍后再试”，正确密码也被拒绝。计数 key 为 `login:password:failures:<phone>`；未锁定时错误会刷新 900 秒 TTL，锁定请求不延长 TTL，密码登录成功后清零。验证码登录不受锁定影响，未知账号文案保留。
+- 12 个 HTML 页面均有按页面用途编写的静态 `og:title`、`og:description`、`og:image`，图片复用站内默认 PNG 图标。源码检查同时验证标签非空和图片文件存在。
+- `uv run pytest tests/test_account_acceptance.py -q` → 26 passed；`uv run pytest tests/test_frontend_basic.py -q` → 3 passed；`uv run pytest tests/test_start_backend.py -q` → 15 passed（14 个端口参数用例及 PowerShell 5.1 解析/ASCII 检查，不启动服务）。全量命令及最新业务报告时间、哈希见上文；定向结果与全量结果不累加。
+- 在内置浏览器通过真实表单完成“密码登录 → 修改密码 → 退出登录 → 旧密码被拒 → 新密码登录成功”，使用隔离真实 MySQL/Redis 与临时 HTTP 端口 18082。页面提示及实际响应均已记录，临时服务、库与 Redis 前缀已清理。截图工具未能取得画面帧；未声称取得截图或完成视觉验收。
+- 完整结果、浏览器响应证据及工具超时恢复记录见 [non-agent-followups-results.json](reports/non-agent-followups-results.json)。Agent 侧继续冻结，未改动 `audit_page.py` 或其 7 条已知告警。
 
 ### 五宽度浏览器验收（2026-11-18）
 
