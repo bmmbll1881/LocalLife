@@ -23,9 +23,17 @@ from tests.redis_namespace import NamespacedRedis, RawRedis
 RESULTS = []
 CLEANUP = []
 ENVIRONMENT = {}
+ACCEPTANCE_FILES = {
+    'tests/test_business_acceptance.py',
+    'tests/test_decision_scope.py',
+    'tests/test_recovery_acceptance.py',
+    'tests/test_account_acceptance.py',
+}
 
 
 def pytest_runtest_logreport(report):
+    if report.nodeid.split('::', 1)[0].replace('\\', '/') not in ACCEPTANCE_FILES:
+        return
     if report.when == 'call' or (report.when in ('setup', 'teardown') and report.failed):
         RESULTS.append({'case': report.nodeid, 'phase': report.when, 'outcome': report.outcome,
                         'seconds': round(report.duration, 4),
@@ -33,6 +41,10 @@ def pytest_runtest_logreport(report):
 
 
 def pytest_sessionfinish(session, exitstatus):
+    # Agent 单元测试不能覆盖真实业务验收基线。
+    if not any(item.nodeid.split('::', 1)[0].replace('\\', '/') in ACCEPTANCE_FILES
+               for item in session.items):
+        return
     folder = ROOT / 'reports'
     folder.mkdir(exist_ok=True)
     (folder / 'acceptance-results.json').write_text(json.dumps({

@@ -42,6 +42,32 @@ class Login(Input):
     password: str | None = None
 
 
+class PasswordRegister(Input):
+    phone: str
+    password: str
+    nick_name: str | None = Field(default=None, min_length=1, max_length=32)
+
+
+class PasswordChange(Input):
+    old_password: str
+    new_password: str
+
+
+class PasswordReset(Input):
+    phone: str
+    code: str
+    new_password: str
+
+
+class UserInfoInput(Input):
+    city: str | None = Field(default=None, max_length=64)
+    introduce: str | None = Field(default=None, max_length=128)
+    gender: int | None = Field(default=None, ge=0, le=1)
+    birthday: date | None = None
+    nick_name: str | None = Field(default=None, min_length=1, max_length=32)
+    icon: str | None = Field(default=None, max_length=255)
+
+
 class ShopInput(Input):
     id: int | None = Field(default=None, gt=0)
     name: str | None = Field(default=None, min_length=1, max_length=128)

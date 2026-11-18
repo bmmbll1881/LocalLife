@@ -2,15 +2,27 @@ from datetime import datetime
 import json
 import logging
 import re
-import secrets
 import time
 
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 
+from app import auth
 from app.config import settings
-from app.schemas import BlogInput, Login, ShopInput, VoucherInput, ExpenseEstimateInput, ok
-from app.security import new_token, optional_user, required_user, user_dto
+from app.schemas import (
+    BlogInput,
+    ExpenseEstimateInput,
+    Login,
+    PasswordChange,
+    PasswordRegister,
+    PasswordReset,
+    ShopInput,
+    UserInfoInput,
+    VoucherInput,
+    ok,
+)
+from app.security import optional_user, required_user, user_dto
 from app.errors import BusinessError
+from app.passwords import PasswordPolicyError
 from app.vouchers import VoucherQueries
 from app.images import Images
 
@@ -24,37 +36,45 @@ def service(request: Request):
 
 @router.post("/user/code", tags=["用户"])
 def send_code(phone: str, svc=Depends(service)):
-    if not re.fullmatch(r"1[3-9][0-9]{9}", phone):
-        raise BusinessError("手机号格式错误")
-    if settings.app_env != "development":
-        raise BusinessError("未配置短信服务，请使用开发环境登录")
-    code = f"{secrets.randbelow(1000000):06d}"
-    svc.redis.set("login:code:" + phone, code, ex=120)
+    code = auth.issue_code(svc, phone, app_env=settings.app_env)
     log.info("本地开发验证码 phone=%s code=%s（未接入真实短信）", phone, code)
-    return ok({"code": code, "expires_in": 120})
+    return ok({"code": code, "expires_in": auth.CODE_TTL_SECONDS})
 
 
 @router.post("/user/login", tags=["用户"])
 def login(form: Login, svc=Depends(service)):
-    if not re.fullmatch(r"1[3-9][0-9]{9}", form.phone):
-        raise BusinessError("手机号格式错误")
+    if form.password:
+        return ok(auth.login_with_password(svc, form.phone, form.password))
     if not form.code:
-        raise BusinessError("请使用验证码登录，原项目未实现密码登录")
-    cached = svc.redis.get("login:code:" + form.phone)
-    if not re.fullmatch(r"[0-9]{6}", form.code) or not cached or not secrets.compare_digest(cached, form.code):
-        raise BusinessError("验证码错误")
-    with svc.redis.lock("lock:login:" + form.phone, timeout=15, blocking_timeout=5):
-        row = svc.db.one("SELECT * FROM tb_user WHERE phone=:phone LIMIT 1", {"phone": form.phone})
-        if not row:
-            identifier = svc.db.insert("tb_user", {"phone": form.phone, "nick_name": "user_" + secrets.token_hex(5), "icon": ""})
-            row = svc.db.one("SELECT * FROM tb_user WHERE id=:id", {"id": identifier})
-    token = new_token()
-    with svc.redis.pipeline() as pipe:
-        # Existing Java-compatible token hash uses nickName.
-        pipe.hset("login:token:" + token, mapping={"id": str(row["id"]), "nickName": row["nick_name"] or "", "icon": row["icon"] or ""})
-        pipe.expire("login:token:" + token, 1800)
-        pipe.execute()
+        raise BusinessError("请输入验证码或密码")
+    return ok(auth.login_with_code(svc, form.phone, form.code))
+
+
+@router.post("/user/register", tags=["用户"])
+def register(form: PasswordRegister, svc=Depends(service)):
+    try:
+        token = auth.register_with_password(svc, form.phone, form.password, form.nick_name)
+    except PasswordPolicyError as error:
+        raise BusinessError(str(error)) from None
     return ok(token)
+
+
+@router.put("/user/password", tags=["用户"])
+def change_password(form: PasswordChange, user=Depends(required_user), svc=Depends(service)):
+    try:
+        auth.change_password(svc, user["id"], form.old_password, form.new_password)
+    except PasswordPolicyError as error:
+        raise BusinessError(str(error)) from None
+    return ok()
+
+
+@router.post("/user/password/reset", tags=["用户"])
+def reset_password(form: PasswordReset, svc=Depends(service)):
+    try:
+        auth.reset_password(svc, form.phone, form.code, form.new_password)
+    except PasswordPolicyError as error:
+        raise BusinessError(str(error)) from None
+    return ok()
 
 
 @router.post("/user/logout", tags=["用户"])
@@ -76,6 +96,61 @@ def user_info(user_id: int, user=Depends(required_user), svc=Depends(service)):
         row.pop("create_time", None)
         row.pop("update_time", None)
     return ok(row or {})
+
+
+@router.put("/user/info", tags=["用户"])
+def update_user_info(data: UserInfoInput, request: Request,
+                     user=Depends(required_user), svc=Depends(service)):
+    """Save the signed-in user's own profile."""
+
+    values = data.model_dump(exclude_none=True)
+    token = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+
+    nick_name = values.pop("nick_name", None)
+    if nick_name:
+        svc.db.update("tb_user", user["id"], {"nick_name": nick_name})
+        # The session hash carries the nickname, so keep it in step.
+        if token:
+            svc.redis.hset("login:token:" + token, "nickName", nick_name)
+
+    icon = values.pop("icon", None)
+    if icon is not None:
+        if icon and not icon.startswith("/imgs/"):
+            raise BusinessError("头像路径不合法")
+        svc.db.update("tb_user", user["id"], {"icon": icon})
+        if token:
+            svc.redis.hset("login:token:" + token, "icon", icon)
+
+    if values:
+        existing = svc.db.one("SELECT user_id FROM tb_user_info WHERE user_id=:id", {"id": user["id"]})
+        if existing:
+            svc.db.update("tb_user_info", user["id"], values, key="user_id")
+        else:
+            svc.db.insert("tb_user_info", {"user_id": user["id"], **values})
+
+    return ok()
+
+
+@router.get("/user/notifications", tags=["用户"])
+def notifications(user=Depends(required_user), svc=Depends(service)):
+    """Likes on my own notes and accounts that follow me."""
+
+    likes = svc.db.rows(
+        "SELECT l.blog_id AS blog_id, b.title AS title, u.id AS user_id, u.nick_name AS nick_name, "
+        "u.icon AS icon, FROM_UNIXTIME(l.liked_at/1000) AS liked_at FROM tb_blog_like l "
+        "JOIN tb_blog b ON b.id=l.blog_id JOIN tb_user u ON u.id=l.user_id "
+        "WHERE b.user_id=:id ORDER BY l.liked_at DESC LIMIT 30",
+        {"id": user["id"]},
+    )
+
+    followers = svc.db.rows(
+        "SELECT u.id AS user_id, u.nick_name AS nick_name, u.icon AS icon, f.create_time AS followed_at "
+        "FROM tb_follow f JOIN tb_user u ON u.id=f.user_id "
+        "WHERE f.follow_user_id=:id ORDER BY f.id DESC LIMIT 30",
+        {"id": user["id"]},
+    )
+
+    return ok({"likes": likes, "followers": followers})
 
 
 @router.post("/user/sign", tags=["签到"])
@@ -103,6 +178,21 @@ def get_user(user_id: int, user=Depends(required_user), svc=Depends(service)):
     return ok(user_dto(row) if row else None)
 
 
+@router.get("/stats", tags=["系统"])
+def stats(svc=Depends(service)):
+    """Public counters shown on the home page."""
+
+    shop_count = svc.db.one("SELECT COUNT(*) AS total FROM tb_shop")["total"]
+    blog_count = svc.db.one("SELECT COUNT(*) AS total FROM tb_blog")["total"]
+    user_count = svc.db.one("SELECT COUNT(*) AS total FROM tb_user")["total"]
+    return ok({
+        "shops": shop_count,
+        "blogs": blog_count,
+        "users": user_count,
+        "city": "杭州",
+    })
+
+
 @router.get("/shop-type/list", tags=["商铺"])
 def shop_types(svc=Depends(service)):
     raw = svc.redis.get("shopTypeList")
@@ -115,6 +205,7 @@ def shop_types(svc=Depends(service)):
 
 @router.get("/shop/of/type", tags=["商铺"])
 def shops_by_type(typeId: int, current: int = Query(1, ge=1),
+                  sortBy: str = Query("", pattern="^(score|comments)$"),
                   x: float | None = Query(None, ge=-180, le=180),
                   y: float | None = Query(None, ge=-85.05112878, le=85.05112878),
                   radius: int = Query(5000, ge=1, le=50000), svc=Depends(service)):
@@ -122,7 +213,8 @@ def shops_by_type(typeId: int, current: int = Query(1, ge=1),
     if (x is None) != (y is None):
         raise BusinessError("经纬度必须同时提供")
     if x is None or y is None:
-        return ok(svc.db.rows("SELECT * FROM tb_shop WHERE type_id=:type ORDER BY id LIMIT 5 OFFSET :offset",
+        order = {"score": "score DESC, id", "comments": "comments DESC, id"}.get(sortBy, "id")
+        return ok(svc.db.rows(f"SELECT * FROM tb_shop WHERE type_id=:type ORDER BY {order} LIMIT 5 OFFSET :offset",
                               {"type": typeId, "offset": start}))
     # GEORADIUS keeps nearby search available on Redis 5.x Windows distributions.
     locations = svc.redis.georadius(f"shop:geo:{typeId}", x, y, radius, unit="m",
@@ -281,6 +373,17 @@ def shop_evidence(shop_id: int, current: int = Query(1, ge=1), svc=Depends(servi
 @router.post("/upload/blog", tags=["上传"])
 def upload_blog(file: UploadFile = File(...), user=Depends(required_user), svc=Depends(service)):
     return ok(Images(svc.db).save(file, user["id"]))
+
+
+@router.post("/upload/avatar", tags=["上传"])
+def upload_avatar(request: Request, file: UploadFile = File(...),
+                  user=Depends(required_user), svc=Depends(service)):
+    path = "/imgs" + Images(svc.db).save_avatar(file, user["id"])
+    svc.db.update("tb_user", user["id"], {"icon": path})
+    token = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+    if token:
+        svc.redis.hset("login:token:" + token, "icon", path)
+    return ok(path)
 
 
 @router.get("/upload/blog/delete", tags=["上传"])

@@ -94,6 +94,43 @@ class Images:
             upload.file.close()
         return path
 
+    def save_avatar(self, upload, user_id):
+        """Store a profile avatar and return its public path."""
+
+        suffix = Path(upload.filename or "").suffix.lower()
+        if suffix not in {".jpg", ".jpeg", ".png", ".gif", ".webp"}:
+            raise BusinessError("仅支持 jpg、png、gif、webp 图片")
+        if upload.size is not None and upload.size > settings.max_upload_bytes:
+            raise BusinessError("图片不得超过10MB")
+        if not valid_image_header(upload.file.read(16), suffix):
+            raise BusinessError("图片内容与文件类型不匹配")
+        upload.file.seek(0)
+        if not self.db.one("SELECT id FROM tb_user WHERE id=:id", {"id": user_id}):
+            raise BusinessError("用户不存在")
+        relative = Path("avatars") / str(user_id) / (secrets.token_hex(16) + suffix)
+        path = "/" + relative.as_posix()
+        destination = (self.root / relative).resolve()
+        if not destination.is_relative_to(self.root):
+            raise BusinessError("错误的文件路径")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        size = 0
+        try:
+            with destination.open("xb") as output:
+                while chunk := upload.file.read(65536):
+                    size += len(chunk)
+                    if size > settings.max_upload_bytes:
+                        raise BusinessError("图片不得超过10MB")
+                    output.write(chunk)
+            verify_image(destination, suffix)
+            self.db.execute("INSERT INTO tb_upload(path,user_id,status) VALUES (:path,:user,'uploaded')",
+                            {"path": path, "user": user_id})
+        except Exception:
+            destination.unlink(missing_ok=True)
+            raise
+        finally:
+            upload.file.close()
+        return path
+
     def delete(self, supplied, user_id):
         relative = supplied.replace("\\", "/")
         if relative.startswith("/imgs/"):
