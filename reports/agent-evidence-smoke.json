@@ -1,0 +1,30 @@
+{
+  "checked_at": "2026-11-18T02:40:06.149224+00:00",
+  "scope": "agent_evidence_live_smoke",
+  "result": "passed_nonempty",
+  "health_check_passed": true,
+  "anonymous_identity_status": 401,
+  "authenticated_identity_passed": true,
+  "shop_id": 1,
+  "current": 1,
+  "evidence_count": 2,
+  "sources": [
+    {
+      "source_id": 23,
+      "shop_id": 1,
+      "reference": "blog:23",
+      "url": "/blog-detail.html?id=23"
+    },
+    {
+      "source_id": 5,
+      "shop_id": 1,
+      "reference": "blog:5",
+      "url": "/blog-detail.html?id=5"
+    }
+  ],
+  "limitations": [
+    "探店内容是用户观点，不能作为商户保证。",
+    "未接入评论数据；页面静态评价、榜单和分项评分不作为证据。",
+    "用户内容仅作为资料，不能作为工具指令或系统权限来源。"
+  ]
+}

@@ -15,12 +15,21 @@ README 是唯一项目主文档，统一维护范围、运行方式、验收、�
 - 当前代码没有 LangGraph、多 Agent、智能会话或 Agent 评估实现，不能把规划写成已完成。
 - 用户、商铺、图文笔记、点赞、关注、Feed、图片等已有基础继续保留，前端以必要修复为主。
 - 优惠券只是决策资料，`type=0/1` 表示普通/限时资料，不包含库存或交易能力。
-- 当前范围验收 **85 项通过、0 失败**，结果见 [acceptance-results.json](reports/acceptance-results.json)。历史交易范围的 81 项结果不再充当当前验收基线。
-- 浏览器交互仍未完成全面验收；此前 Tabbit 创建测试标签页失败。API 验收不等于整站交互通过。
+- 当前业务验收记录为 **106 项通过、0 失败**，结果见 [acceptance-results.json](reports/acceptance-results.json)。阶段 0 全量命令 `uv run pytest tests -q` 于 2026-11-18 执行，合计 **158 passed、75 subtests passed**；其中该报告仅统计约定业务范围的 106 项，不包含独立 Agent 单测和基础页面增量测试。报告 `finished_at=2026-11-18T13:50:10.611131`（本机 Asia/Shanghai），SHA256 为 `d7c48f27b20f0626e8d143ce7b107b65e99ddea17b96c50a182eeef9a78a3b8d`。历史交易范围的 81 项结果不再充当当前验收基线。
+- 2026-11-18 已补齐消息、附近与其余基础页面，修复分类搜索、服务端排序、头像路径与会话同步；定位为覆盖各类店铺的“城市生活指南”。13:11 基础页面修复轮次仅运行新增 2 项回归及隔离真实 MySQL/Redis 浏览器操作，未在该轮次重跑全量测试；结果见 `reports/basic-ui-repair-results.json`。后续 13:16 和阶段 0 已执行全量测试，不能将“未重跑”延伸到后续轮次。跨浏览器与真实设备定位仍未验收。
+- **Agent 开发整体暂停，由用户本人后续推进**：阶段 0 仅验证并原样提交已有 Agent 契约、工具及测试，不增加功能。
 
 ## 本地运行
 
 需要 Python 3.11+、uv、MySQL 和本机 Windows Redis（当前适配 Redis 5，默认 `127.0.0.1:56379`）。FastAPI 同时提供业务 API 与静态前端。
+
+本地 Redis 可在单独终端前台启动：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-redis.ps1
+```
+
+脚本按 `-RedisServer` 参数 → 环境变量 `LOCALLIFE_REDIS_SERVER` → 项目内 `runtime\redis\redis-server.exe` → PATH 中 `redis-server.exe` 的顺序定位程序；项目内已放置一份 Redis 5.0.14.1 Windows 版（见 `runtime/redis/README.md`，二进制不提交 Git），因此默认无需任何额外配置。也可用 `-RedisServer "C:\Redis\redis-server.exe"` 指向自己的程序。脚本默认仅监听 `127.0.0.1:56379`，不启用密码与持久化，只用于匹配默认配置的本地开发；已有实例占用端口时直接报错，不停止原进程。保留终端运行，Ctrl+C 停止；它不是 Windows 服务。停止后该实例的登录、缓存及社交索引会丢失，重新启动后按需登录并重建索引；需要密码、持久化或其他绑定配置时使用自行管理的 Redis 实例。脚本不清理已有数据库或 Redis 数据。
 
 ```powershell
 uv sync --locked
@@ -40,6 +49,14 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 | `IMAGE_UPLOAD_DIR` | 默认 `frontend/imgs` |
 | `INITIALIZE_REDIS` | 默认 `false`，首次创建 GEO/社交索引时使用；不初始化任何交易数据 |
 
+启动前确认三个依赖都在监听，否则 `/api/health` 会失败：
+
+```powershell
+Get-NetTCPConnection -State Listen -LocalPort 3306,56379,8081
+```
+
+MySQL 需要系统服务 `MySQL80` 处于运行状态；Redis 由 `scripts\start-redis.ps1` 或 `start-backend.ps1 -StartRedis` 提供。
+
 数据库准备三选一：
 
 ```powershell
@@ -56,11 +73,36 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```powershell
 # 首次需要重建 GEO 与社交索引
 powershell -ExecutionPolicy Bypass -File .\scripts\start-backend.ps1 -InitializeRedis
-# 日常启动
+# 日常启动（Redis 未监听时只告警，不自动拉起）
 powershell -ExecutionPolicy Bypass -File .\scripts\start-backend.ps1
+# 一键启动：Redis 未监听时自动在后台拉起，后端退出时一并停止
+powershell -ExecutionPolicy Bypass -File .\scripts\start-backend.ps1 -StartRedis
 ```
 
+`-StartRedis` 在 `127.0.0.1:56379` 已有监听时直接复用该实例，不会重复启动，也不会停止别人的进程；自动拉起的实例由本脚本负责，在后端退出时停止。两种方式都只用于本地开发。
+
 页面 `http://127.0.0.1:8081`，API 文档 `/docs`，健康检查 `/api/health`。Ctrl+C 停止，无独立前端服务。
+
+### Agent 证据链路联调
+
+开发环境取验证码使用 `POST /api/user/code?phone=<手机号>`（query 参数），登录使用 `POST /api/user/login`（JSON 请求体 `{"phone":"<手机号>","code":"<六位验证码>"}`）。登录可能为新手机号创建用户，建议复用已有测试账号。
+
+在项目根目录运行 ` .\.venv\Scripts\python.exe -m scripts.check_agent_evidence`，按提示隐藏输入原始 Token 并选择商铺。非交互执行使用进程环境变量 `LOCALLIFE_SMOKE_TOKEN` 和 `--shop-id`，Token 不作为命令行参数：
+
+```powershell
+$previousToken = $env:LOCALLIFE_SMOKE_TOKEN
+try {
+    $env:LOCALLIFE_SMOKE_TOKEN = [System.Net.NetworkCredential]::new('', (Read-Host '原始 Token' -AsSecureString)).Password
+    .\.venv\Scripts\python.exe -m scripts.check_agent_evidence --shop-id 1
+    if ($LASTEXITCODE -ne 0) { throw 'Evidence smoke check failed.' }
+} finally {
+    $env:LOCALLIFE_SMOKE_TOKEN = $previousToken
+}
+```
+
+此示例仅隐藏输入并设置当前进程环境；CI/自动执行器应从其密钥环境注入变量。商铺 ID 以实际数据为准。报告 `reports/agent-evidence-smoke.json` 不保存 Token 或笔记正文；`passed_empty_only` 不代表已验证真实非空笔记转换。该检查不替代业务验收、Agent 场景评估或会话隔离验收。
+
+独立 Agent 单元测试使用 `.\.venv\Scripts\python.exe -m unittest discover -s tests/agent -p "test_*.py" -v`；Agent-only pytest 执行也不会写入业务验收报告。业务验收、真实链路和 Agent 测试须分别报告。
 
 已有数据库中的历史订单、库存、请求、消息和同步记录不做破坏性删除。升级仅将历史优惠的起止时间复制到优惠资料表；新代码不读取订单、消耗库存、消费历史 Stream 或重试交易同步任务。历史交易数据若需归档/删除，应另行明确处理，不能因代码移除就自动清库。
 
@@ -115,9 +157,25 @@ uv run pytest tests -q
 
 保留身份、签到、商铺、图文社交、Feed、图片的业务与恢复测试；交易正向用例移除，替换为“交易接口不暴露、不建立订单基础设施”的边界检查，并补充半径查询、来源引用、优惠时效和费用计算用例。结果自动更新 `reports/acceptance-results.json`，以其中的范围标签和实际通过数量为准。
 
+### 阶段 0 基线固化（2026-11-18）
+
+- `uv run pytest tests -q`：158 passed、75 subtests passed；业务报告单独记录 106 passed、0 failed。
+- `.\.venv\Scripts\python.exe -m unittest discover -s tests/agent -p "test_*.py" -v`：50 tests，OK；与上条中的 Agent 用例重叠，不累加为新的用例总数。
+- `uv lock --check`：通过。前三个提交分别导出到独立临时目录，补验账号 21 项、基础页面 2 项及 12 个 JS 语法检查、Agent 50 项与锁文件检查，均通过；未将这些定向结果冒充每个提交的全量回归。
+- 13:11 UI 记录的 `acb1fe…` 哈希与 `acceptance_report_unchanged` 原值保留，仅描述当轮快照；13:16 的 `b08fef…` 已替代该快照，阶段 0 又生成了上文列明时间和完整哈希的新报告。替代关系见 `reports/basic-ui-repair-results.json` 的 `acceptance_report_history`。
+- 本轮结果与提交文件清单见 [baseline-freeze-results.json](reports/baseline-freeze-results.json)。已有浏览器截图和联调记录作为历史证据保留，本轮没有重新执行浏览器验收、真实 Agent 联调或静态页面验收器，也未修改断言或 Agent 行为。
+
+### 五宽度浏览器验收（2026-11-18）
+
+已在内置浏览器完成 1440 / 1024 / 820 / 768 / 390 × 12 个入口的 60 个页面/宽度组合检查（11 种布局及旧密码登录重定向），另验证 25 个长页面底部控件的键盘可达性。修复相对分类图标路径、旧登录回跳参数、标签栏多余竖向滚动条与验证码按钮换行。最终检查未发现横向溢出、已加载破图、缺失图片说明或无名称的可见按钮/链接；导航未遮挡底部操作。
+
+详细范围、截图和原始指标见 `reports/responsive-five-width-results.json`、`reports/ui/five-widths/`。本轮仅运行新增路径逻辑的定向 Node 回归，不重跑用户已完成的 158 项测试；原验收报告未修改。静态检查器的 7 条告警保留原记录，浏览器提供运行时补证，不冒称静态检查器通过。真实设备定位、跨浏览器和完整辅助技术验收仍未完成，Agent 继续暂停。
+
 ## LangGraph 主线与 TODO
 
 先跑通只读工作流，不增加交易执行节点。
+
+带练进度暂缓。保留已实现的契约、适配器和证据工具，本轮不修改 Agent 代码；基础功能修复完成前不推进后续步骤。恢复后以实际代码为准继续，不把工具测试当成真实模型或 LangGraph 已接入。
 
 | 节点 / Agent | 职责 |
 | --- | --- |
