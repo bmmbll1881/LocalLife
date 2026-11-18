@@ -84,6 +84,70 @@ def test_11_unknown_account_cannot_log_in_with_a_password(ctx):
     assert '账号不存在' in body['errorMsg']
 
 
+def password_account(ctx, phone='13911110100'):
+    ctx.data('POST', '/user/register', json={'phone': phone, 'password': 'Local2026'})
+    return phone, 'login:password:failures:' + phone
+
+
+def wrong_password(ctx, phone):
+    return failed(ctx.request('POST', '/user/login', json={
+        'phone': phone, 'password': 'Wrong2026',
+    }))
+
+
+def test_password_four_failures_still_allow_correct_login(ctx):
+    phone, key = password_account(ctx)
+    for _ in range(4):
+        assert wrong_password(ctx, phone)['errorMsg'] == '手机号或密码不正确'
+    assert ctx.r.get(key) == '4'
+    assert ctx.data('POST', '/user/login', json={'phone': phone, 'password': 'Local2026'})
+    assert ctx.r.get(key) is None
+
+
+def test_password_fifth_failure_locks_even_the_correct_password_with_ttl(ctx):
+    phone, key = password_account(ctx)
+    for _ in range(4):
+        wrong_password(ctx, phone)
+    assert wrong_password(ctx, phone)['errorMsg'] == '尝试次数过多，请稍后再试'
+    assert ctx.r.get(key) == '5'
+    assert 890 <= ctx.r.ttl(key) <= 900
+    # A blocked attempt must neither clear nor extend the lock.
+    ctx.r.expire(key, 600)
+    body = failed(ctx.request('POST', '/user/login', json={
+        'phone': phone, 'password': 'Local2026',
+    }))
+    assert body['errorMsg'] == '尝试次数过多，请稍后再试'
+    assert wrong_password(ctx, phone)['errorMsg'] == body['errorMsg']
+    assert ctx.r.get(key) == '5'
+    assert 590 <= ctx.r.ttl(key) <= 600
+
+
+def test_password_success_resets_consecutive_failure_count(ctx):
+    phone, key = password_account(ctx)
+    wrong_password(ctx, phone)
+    assert ctx.r.get(key) == '1'
+    ctx.data('POST', '/user/login', json={'phone': phone, 'password': 'Local2026'})
+    assert ctx.r.exists(key) == 0
+    wrong_password(ctx, phone)
+    assert ctx.r.get(key) == '1'
+
+
+def test_password_lock_does_not_block_verification_code_login(ctx):
+    phone, key = password_account(ctx)
+    for _ in range(5):
+        wrong_password(ctx, phone)
+    code = ctx.data('POST', '/user/code', params={'phone': phone})['code']
+    assert ctx.data('POST', '/user/login', json={'phone': phone, 'code': code})
+    assert ctx.r.get(key) == '5'
+
+
+def test_unknown_password_account_keeps_its_existing_message(ctx):
+    phone = '13911110101'
+    for _ in range(6):
+        assert wrong_password(ctx, phone)['errorMsg'] == '账号不存在，请先用验证码登录注册'
+    assert ctx.r.get('login:password:failures:' + phone) is None
+
+
 def test_11_code_only_account_explains_how_to_set_a_password(ctx):
     phone = '13911110007'
     code = ctx.data('POST', '/user/code', params={'phone': phone})['code']

@@ -24,6 +24,8 @@ CODE_PATTERN = re.compile(r"[0-9]{6}")
 
 CODE_TTL_SECONDS = 120
 TOKEN_TTL_SECONDS = 1800
+PASSWORD_FAILURE_LIMIT = 5
+PASSWORD_LOCK_SECONDS = 15 * 60
 
 
 def require_phone(phone: str | None) -> str:
@@ -123,11 +125,23 @@ def login_with_password(svc, phone: str, password: str) -> str:
     stored = row.get("password") or ""
     if not stored:
         raise BusinessError("该账号尚未设置密码，请用验证码登录后设置密码")
-    if not verify_password(password, stored):
-        raise BusinessError("手机号或密码不正确")
-    if needs_rehash(stored):
-        svc.db.update("tb_user", row["id"], {"password": hash_password(password)})
-    return issue_token(svc, row)
+    failure_key = "login:password:failures:" + phone
+    with svc.redis.lock("lock:login:password:" + phone, timeout=15, blocking_timeout=5):
+        if int(svc.redis.get(failure_key) or 0) >= PASSWORD_FAILURE_LIMIT:
+            raise BusinessError("尝试次数过多，请稍后再试")
+        if not verify_password(password, stored):
+            with svc.redis.pipeline() as pipe:
+                pipe.incr(failure_key)
+                pipe.expire(failure_key, PASSWORD_LOCK_SECONDS)
+                failures, _ = pipe.execute()
+            if failures >= PASSWORD_FAILURE_LIMIT:
+                raise BusinessError("尝试次数过多，请稍后再试")
+            raise BusinessError("手机号或密码不正确")
+        if needs_rehash(stored):
+            svc.db.update("tb_user", row["id"], {"password": hash_password(password)})
+        token = issue_token(svc, row)
+        svc.redis.delete(failure_key)
+        return token
 
 
 def register_with_password(svc, phone: str, password: str, nick_name: str | None) -> str:
