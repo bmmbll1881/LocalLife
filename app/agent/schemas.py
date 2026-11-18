@@ -129,3 +129,33 @@ class EvidenceItem(AgentModel):
     @property
     def source_url(self) -> str:
         return f"/blog-detail.html?id={self.source_id}"
+
+class ShopCandidate(AgentModel):
+    """从业务 API 获取的商铺候选，不包含推荐结论。"""
+
+    shop_id: int = Field(
+        strict=True,
+        gt=0,
+    )
+
+    name: str = Field(
+        min_length=1,
+        max_length=255,
+    )
+
+    type_id: int = Field(
+        strict=True,
+        gt=0,
+    )
+
+    address: str = Field(
+        min_length=1,
+        max_length=1024,
+    )
+
+    distance_m: float | None = Field(
+        default=None,
+        strict=True,
+        ge=0,
+        description="接口返回的距离，单位米；未提供时保持未知",
+    )

@@ -11,7 +11,11 @@ from app.agent.adapters import (
     EvidenceResponseError,
     parse_evidence_response,
 )
-
+from app.agent.shop_adapters import (
+    ShopSearchPage,
+    ShopSearchResponseError,
+    parse_shop_search_response,
+)
 
 ErrorCode = Literal[
     "timeout",
@@ -54,26 +58,19 @@ class BusinessAPIClient:
         self._http = http
         self._token = token.strip()
 
-    async def get_shop_evidence(
-        self,
-        shop_id: int,
-        *,
-        current: int = 1,
-    ) -> EvidencePage:
-        """请求一页商铺证据，并校验响应。"""
-
-        if type(shop_id) is not int or shop_id <= 0:
-            raise ValueError("shop_id 必须是正整数")
-
-        if type(current) is not int or current <= 0:
-            raise ValueError("current 必须是正整数")
+    async def _get_json(
+            self,
+            path: str,
+            *,
+            params: dict[str, str | int],
+    ) -> dict:
+        """统一处理固定业务接口的请求和响应信封。"""
 
         try:
-            # HTTP 分阶段超时之外，再限制请求等待的总时长。
             async with asyncio.timeout(10):
                 response = await self._http.get(
-                    f"/api/shop/{shop_id}/evidence",
-                    params={"current": current},
+                    path,
+                    params=params,
                     headers={
                         "Authorization": f"Bearer {self._token}",
                     },
@@ -82,13 +79,11 @@ class BusinessAPIClient:
                 )
         except (httpx2.TimeoutException, TimeoutError):
             raise BusinessAPIError(
-                "timeout",
-                "证据接口请求超时",
+                "timeout", "业务接口请求超时"
             ) from None
         except httpx2.RequestError:
             raise BusinessAPIError(
-                "transport",
-                "无法连接证据接口或读取响应",
+                "transport", "无法连接业务接口或读取响应"
             ) from None
 
         if response.status_code == 401:
@@ -108,7 +103,7 @@ class BusinessAPIClient:
         if not 200 <= response.status_code < 300:
             raise BusinessAPIError(
                 "http_status",
-                "证据接口返回异常 HTTP 状态",
+                "业务接口返回异常 HTTP 状态",
                 status_code=response.status_code,
             )
 
@@ -117,20 +112,45 @@ class BusinessAPIClient:
         except ValueError:
             raise BusinessAPIError(
                 "invalid_response",
-                "证据接口没有返回合法 JSON",
+                "业务接口没有返回合法 JSON",
             ) from None
 
         if not isinstance(payload, dict):
             raise BusinessAPIError(
                 "invalid_response",
-                "证据接口响应必须是 JSON 对象",
+                "业务接口响应必须是 JSON 对象",
             )
 
         if payload.get("success") is False:
             raise BusinessAPIError(
-                "business_error",
-                "证据接口返回业务失败",
+                "business_error", "业务接口返回业务失败"
             )
+
+        if payload.get("success") is not True:
+            raise BusinessAPIError(
+                "invalid_response",
+                "业务接口缺少合法的成功标记",
+            )
+
+        return payload
+
+    async def get_shop_evidence(
+            self,
+            shop_id: int,
+            *,
+            current: int = 1,
+    ) -> EvidencePage:
+        """请求一页商铺证据，并校验响应。"""
+
+        if type(shop_id) is not int or shop_id <= 0:
+            raise ValueError("shop_id 必须是正整数")
+        if type(current) is not int or current <= 0:
+            raise ValueError("current 必须是正整数")
+
+        payload = await self._get_json(
+            f"/api/shop/{shop_id}/evidence",
+            params={"current": current},
+        )
 
         try:
             page = parse_evidence_response(
@@ -150,3 +170,40 @@ class BusinessAPIClient:
             )
 
         return page
+
+    async def search_shops(
+            self,
+            keyword: str,
+            *,
+            current: int = 1,
+    ) -> ShopSearchPage:
+        """按商铺名称片段查询；不判断距离或预算。"""
+
+        if not isinstance(keyword, str):
+            raise ValueError("keyword 必须是字符串")
+
+        keyword = keyword.strip()
+        if not keyword or len(keyword) > 100:
+            raise ValueError("keyword 长度必须为 1–100")
+
+        if type(current) is not int or current <= 0:
+            raise ValueError("current 必须是正整数")
+
+        payload = await self._get_json(
+            "/api/shop/of/name",
+            params={
+                "name": keyword,
+                "current": current,
+            },
+        )
+
+        try:
+            return parse_shop_search_response(
+                payload,
+                requested_current=current,
+            )
+        except (ShopSearchResponseError, ValidationError):
+            raise BusinessAPIError(
+                "invalid_response",
+                "商铺检索响应不符合契约",
+            ) from None
