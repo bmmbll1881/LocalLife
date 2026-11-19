@@ -6,18 +6,27 @@
 
 README 是唯一项目主文档，统一维护范围、运行方式、验收、规划和 TODO；AGENTS.md 只保留开发执行约定。
 
+## 项目定位
+
+面向后端与 AI 应用岗位的面试展示项目：以可运行的本地生活业务为底座，重点展示 **LangGraph 编排、结构化工具调用与可追溯证据** 的工程实现，并把多 Agent 协作、长期记忆与 Agent 评测作为下一阶段主线。
+
+- **已经落地**：FastAPI 业务与静态前端；只读 LangGraph 决策流水线；工具调用次数、截止时间与并发共享预算；六类结构化业务工具；严格输出契约与引用校验；整数金额的确定性费用情景；可选的模型需求提取与语义分类（未配置或失败时退回关键词匹配并标注限制）；Agent 单测与全量回归。
+- **面试展示重点（规划中，尚未完成）**：Supervisor + 专家 Agent 协作与 handoff；画像、情节、语义三层长期记忆；golden、topology、memory、safety、live 评测套件与通过门禁；会话恢复、可观测性与成本记录。
+- **设计参考**：LangGraph 的 supervisor/checkpointer 示例、OpenAI Agents SDK 的 agents-as-tools、Anthropic 的多 Agent 研究系统、Temporal 的 durable execution。只借鉴编排、状态、记忆与评测模式，不照搬交易链路或通用 Agent 平台。
+- **工程边界**：不执行交易；用户笔记和外部文本是不可信资料；费用只做确定性整数计算；未实现项在本 README 中保持未完成标记。
+
 ## 范围与当前状态
 
-保留商铺、位置、探店笔记、优惠资料查询及用户与社交基础；新增有来源的口碑证据接口和确定性费用情景计算，并用 LangGraph 串起只读决策流水线，为后续多 Agent 协作提供业务与编排基础。
+保留商铺、位置、探店笔记、优惠资料查询及用户与社交基础；新增有来源的口碑证据接口和确定性费用情景计算，并用 LangGraph 串起只读决策流水线；第 3 步加入可选的模型需求提取与语义分类，为后续多 Agent 协作提供业务与编排基础。
 
 **项目不包含任何交易执行。** 秒杀下单、库存预扣、订单消费、订单结果/补偿对账和支付请求弹窗已从运行代码与前端移除；购买、领券、支付、退款、核销和商户结算均不在范围内，也不列为延期功能。
 
-- 已接入 LangGraph 的只读决策流水线：分类匹配、附近或名称检索、证据、优惠资料与费用情景、引用校验，共享预算约束调用次数、截止时间与并发。多 Agent 协作、长期记忆、会话持久化、智能会话入口和 Agent 评测仍未实现，不能把规划写成已完成。
+- 已接入 LangGraph 的只读决策流水线：分类匹配、附近或名称检索、证据、优惠资料与费用情景、引用校验，共享预算约束调用次数、截止时间与并发。第 3 步加入可选的模型需求提取和语义分类；默认不注入模型，未配置或调用失败时保持关键词匹配并标注限制。多 Agent 协作、长期记忆、会话持久化、智能会话入口和 Agent 评测仍未实现，不能把规划写成已完成。
 - 用户、商铺、图文笔记、点赞、关注、Feed、图片等已有基础继续保留，前端以必要修复为主。
 - 优惠券只是决策资料，`type=0/1` 表示普通/限时资料，不包含库存或交易能力。
-- 当前业务验收记录为 **111 项通过、0 失败**，结果见 [acceptance-results.json](reports/acceptance-results.json)。2026-11-19 Agent 第 2 步完成后全量命令 `uv run pytest tests -q` 合计 **216 passed、187 subtests passed**（其中 Agent 单测 87 项）；业务报告仅统计约定业务范围，不包含 Agent 单测、基础页面和启动脚本测试。报告 `finished_at=2026-11-18T14:06:04.248480`（本机 Asia/Shanghai），Windows CRLF 文件 SHA256 为 `c46cf76efa772d1ddf2d78d547ac98171aca0a2c388b7aac4a07da53586d05b1`，Git LF blob SHA256 为 `d273689bbc7fec8ed6906d0e92ce407da59405301b235ef252fb61e70668bb0a`。历史交易范围的 81 项结果不再充当当前验收基线。
+- 当前业务验收记录为 **111 项通过、0 失败**，结果见 [acceptance-results.json](reports/acceptance-results.json)。2026-11-19 Agent 第 3 步完成后全量命令 `uv run pytest tests -q` 合计 **245 passed、189 subtests passed**（其中 Agent 单测 116 项）；业务报告仅统计约定业务范围，不包含 Agent 单测、基础页面和启动脚本测试。报告 `finished_at=2026-11-19T23:13:40.196356`（本机 Asia/Shanghai），Windows CRLF 文件 SHA256 为 `08d0210eedc20706967813d9cff7383a7c3d390aafbd114fd2c12d6c40578ccf`，Git LF blob SHA256 为 `a11349bb089e9f5d00bf5ed27cfba704bc3c9bbe818a9a49bf902cc68ccab4de`。历史交易范围的 81 项结果不再充当当前验收基线。
 - 2026-11-18 已补齐消息、附近与其余基础页面，修复分类搜索、服务端排序、头像路径与会话同步；定位为覆盖各类店铺的“城市生活指南”。13:11 基础页面修复轮次仅运行新增 2 项回归及隔离真实 MySQL/Redis 浏览器操作，未在该轮次重跑全量测试；结果见 `reports/basic-ui-repair-results.json`。后续 13:16 和阶段 0 已执行全量测试，不能将“未重跑”延伸到后续轮次。跨浏览器与真实设备定位仍未验收。
-- **Agent 开发由用户本人按步骤推进**：每步先出可手敲的操作指南并附验证命令，用户完成后核对测试结果，再提交推送并进入下一步。第 1 步交付决策工具层（六工具、严格输入与响应校验）；第 2 步接入 LangGraph，建立共享状态、共享预算与八节点只读流水线。
+- **Agent 开发由用户本人按步骤推进**：每步先出可手敲的操作指南并附验证命令，用户完成后核对测试结果，再提交推送并进入下一步。第 1 步交付决策工具层（六工具、严格输入与响应校验）；第 2 步接入 LangGraph，建立共享状态、共享预算与八节点只读流水线；第 3 步交付模型适配、需求提取与语义分类，默认关闭，失败退回关键词匹配。
 
 ## 本地运行
 
@@ -48,6 +57,9 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 | `REDIS_PASSWORD` / `REDIS_DATABASE` | 默认无密码 / `0` |
 | `IMAGE_UPLOAD_DIR` | 默认 `frontend/imgs` |
 | `INITIALIZE_REDIS` | 默认 `false`，首次创建 GEO/社交索引时使用；不初始化任何交易数据 |
+| `LOCALLIFE_AGENT_MODEL` | 可选，Agent 模型名；与 API Key 同时配置后才可启用需求提取或语义分类 |
+| `LOCALLIFE_AGENT_API_KEY` | 可选，Agent 模型密钥；只写入本机 `.env`，不提交仓库 |
+| `LOCALLIFE_AGENT_BASE_URL` | 可选，OpenAI 兼容端点；留空使用客户端默认地址 |
 
 启动前确认三个依赖都在监听，否则 `/api/health` 会失败：
 
@@ -104,7 +116,7 @@ try {
 
 此示例仅隐藏输入并设置当前进程环境；CI/自动执行器应从其密钥环境注入变量。商铺 ID 以实际数据为准。报告 `reports/agent-evidence-smoke.json` 不保存 Token 或笔记正文；`passed_empty_only` 不代表已验证真实非空笔记转换。该检查不替代业务验收、Agent 场景评估或会话隔离验收。
 
-独立 Agent 单元测试使用 `.\.venv\Scripts\python.exe -m unittest discover -s tests/agent -p "test_*.py" -v`；Agent-only pytest 执行也不会写入业务验收报告。业务验收、真实链路和 Agent 测试须分别报告。
+独立 Agent 单元测试使用 `uv run pytest tests/agent -q`；pytest 同时收集 unittest 类与 pytest 函数，避免 `unittest discover` 漏掉纯函数用例。Agent-only 执行不会写入业务验收报告。业务验收、真实链路和 Agent 测试须分别报告。
 
 已有数据库中的历史订单、库存、请求、消息和同步记录不做破坏性删除。升级仅将历史优惠的起止时间复制到优惠资料表；新代码不读取订单、消耗库存、消费历史 Stream 或重试交易同步任务。历史交易数据若需归档/删除，应另行明确处理，不能因代码移除就自动清库。
 
@@ -186,7 +198,7 @@ uv run pytest tests -q
 
 先跑通只读工作流，不增加交易执行节点。
 
-带练已恢复并按步推进。当前只读流水线使用关键词匹配分类，尚未接入模型；工具与图测试通过不代表多 Agent、长期记忆或评测已完成。
+带练已恢复并按步推进。当前只读流水线已包含可选的模型需求提取与语义分类：默认不注入模型，保持关键词匹配；配置 `LOCALLIFE_AGENT_MODEL` 与 `LOCALLIFE_AGENT_API_KEY` 后由调用方显式启用，未配置或调用失败时降级并标注。工具与图测试通过不代表多 Agent、长期记忆或评测已完成。
 
 ### 目标架构：Supervisor + 专家 Agent
 
@@ -203,6 +215,7 @@ uv run pytest tests -q
 - 专家之间不直接对话，由主 Agent 通过结构化 `TaskRequest` / `TaskResult` 路由，避免上下文丢失和对话循环。
 - 共享状态按切片归属：条件、候选、证据、优惠、费用、校验、最终建议；每个专家只写自己的切片。
 - 最大委派深度 1 层；handoff 次数、工具调用数、总时限与重试共享同一预算。
+- 结构参考 LangGraph 的 supervisor 示例、OpenAI Agents SDK 的 agents-as-tools 与 Anthropic 的多 Agent 研究系统：专家以受控工具或子图暴露给 Supervisor。持久化执行参考 Temporal，但本项目只做单次只读决策，不引入工作流引擎。
 - 专家失败返回明确错误码，主 Agent 降级说明，不伪造结果。
 - 多候选取证/取券可 fan-out 并行，但必须有并发上限。
 
@@ -240,7 +253,8 @@ uv run pytest tests -q
 - [x] 接入 LangGraph，定义会话条件、候选、证据、计算结果、执行状态和错误的共享模型。
 - [ ] 实现 Supervisor 与专家 Agent 的 handoff 协议、状态切片和共享预算。
 - [ ] 实现长期记忆三层、写入/读取策略、TTL、用户删除与隔离。
-- [ ] 通过已有 API 封装查询工具，保留用户身份、工具权限和请求超时，不直接让模型访问数据库。
+- [x] 通过已有 API 封装六类查询工具，保留用户身份与请求超时，不直接让模型访问数据库。
+- [ ] 工具级授权、Agent 会话隔离与密钥保护待完成。
 - [ ] 多轮条件调整、会话隔离、状态持久化、中断恢复、有限重试与失败降级。
 - [ ] 结构化输出推荐理由、约束匹配和来源，明确示例、缺失、过期和未核验信息。
 - [ ] 建立 Agent 评测套件、指标与回归门禁，覆盖单/多 Agent 与记忆开关对比；记录耗时、调用次数与成本。
@@ -268,12 +282,12 @@ uv run pytest tests -q
 
 ```text
 app/         FastAPI、业务查询、图文社交、费用工具、迁移与图片
-app/agent/   Agent 数据契约、业务客户端、适配器、工具与 LangGraph 只读决策流水线
+app/agent/   Agent 数据契约、业务客户端、适配器、工具、模型适配与 LangGraph 只读决策流水线
 app/lua/     Feed 原子投递与游标脚本（无库存或订单脚本）
 frontend/    商铺、优惠资料、探店来源及现有用户/社交页面
 scripts/     本地启动、数据库初始化、升级与复制
 database/    不含交易表的新库种子 SQL
-reports/     当前范围的逐项验收 JSON 与 Agent 评测结果
+reports/     当前范围的逐项验收 JSON（Agent 评测结果待补充）
 tests/       当前范围业务回归与只读决策测试
 pyproject.toml / uv.lock   依赖与锁定
 .env.example              配置模板
