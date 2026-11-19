@@ -2,7 +2,8 @@
 
 import asyncio
 
-from app.agent.run_context import AgentContext
+from app.agent.llm import ModelOutputError
+from app.agent.run_context import AgentContext, RunLimitExceeded
 from app.agent.schemas import DecisionRequest
 from app.agent.state import DecisionState, RunError, Suggestion
 
@@ -34,14 +35,51 @@ async def check_conditions(state: DecisionState, context: AgentContext) -> dict:
 
 async def resolve_category(state: DecisionState, context: AgentContext) -> dict:
     result = await context.call_tool("list_shop_types")
-    update = {"limitations": ["关键词匹配，不是语义理解；候选分类来自业务接口。"]}
+    update = {"limitations": ["候选分类来自业务接口。"]}
     if not result["success"]:
         return update | {
             "status": "failed",
             "errors": [_tool_error("list_shop_types", result)],
         }
     items = result["data"]["items"]
-    preference = state["request"]["preference_text"].casefold()
+    preference = state["request"]["preference_text"]
+    mapper = context.category_mapper
+    if mapper is None:
+        update["limitations"].append("关键词匹配，不是语义理解。")
+    else:
+        try:
+            async with asyncio.timeout(context.check_time()):
+                choice = await mapper.choose(preference, items)
+        except RunLimitExceeded:
+            raise
+        except Exception as error:
+            context.check_time()
+            code = "model_output_error" if isinstance(error, ModelOutputError) else "model_call_error"
+            update["errors"] = [{
+                "code": code,
+                "scope": "resolve_category",
+                "message": "语义匹配失败，已退回关键词匹配。",
+            }]
+            update["limitations"].append(
+                "语义匹配失败，已退回关键词匹配；结果仅按分类名包含关系匹配。"
+            )
+        else:
+            if choice.type_id is None:
+                return update | _ask_category(items)
+            item = next((item for item in items[:50] if item["type_id"] == choice.type_id), None)
+            if item is not None:
+                return update | {"matched_type": {
+                    "type_id": item["type_id"], "name": item["name"], "match": "semantic",
+                }}
+            update["errors"] = [{
+                "code": "model_output_error",
+                "scope": "resolve_category",
+                "message": "语义匹配失败，已退回关键词匹配。",
+            }]
+            update["limitations"].append(
+                "语义匹配失败，已退回关键词匹配；结果仅按分类名包含关系匹配。"
+            )
+    preference = preference.casefold()
     matches = [
         {
             "type_id": item["type_id"],
@@ -56,9 +94,13 @@ async def resolve_category(state: DecisionState, context: AgentContext) -> dict:
     if matches:
         names = "、".join(f"{item['name']}（{item['type_id']}）" for item in matches)
         return update | _ask(["category"], f"你想选哪个分类？候选有 {names}。")
+    return update | _ask_category(items)
+
+
+def _ask_category(items: list[dict]) -> dict:
     names = "、".join(item["name"] for item in items[:10])
     reference = f"参考分类有 {names}。" if names else "接口暂未返回参考分类。"
-    return update | _ask(["category"], f"分类里没有匹配项。{reference}你想找哪类商铺？")
+    return _ask(["category"], f"分类里没有匹配项。{reference}你想找哪类商铺？")
 
 
 async def discover_shops(state: DecisionState, context: AgentContext) -> dict:

@@ -1,12 +1,15 @@
 """通过实际工具和业务客户端验证图，HTTP 由内存传输接管。"""
 
+import asyncio
 import json
 import unittest
 from unittest.mock import patch
 
 import httpx2
+from langchain_core.language_models.fake_chat_models import FakeListChatModel
 
 from app.agent.business_client import BusinessAPIClient
+from app.agent.category_mapper import SemanticCategoryMapper
 from app.agent.graph import run_decision
 from app.agent.nodes import verify
 from app.agent.run_context import AgentContext, RunBudget
@@ -52,7 +55,11 @@ class DecisionGraphTests(unittest.IsolatedAsyncioTestCase):
             return await run_decision(client, DecisionRequest(**values), **options)
 
     async def test_main_pipeline_and_json_serialization(self):
-        result = await self.run_graph()
+        with patch("app.agent.llm.ChatOpenAI") as constructor:
+            result = await self.run_graph()
+        constructor.assert_not_called()
+        self.assertIn("候选分类来自业务接口。", result["limitations"])
+        self.assertIn("关键词匹配，不是语义理解。", result["limitations"])
         self.assertEqual(result["status"], "completed")
         self.assertEqual(result["matched_type"], {
             "type_id": 2, "name": "休闲", "match": "exact",
@@ -91,6 +98,70 @@ class DecisionGraphTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "needs_input")
         self.assertIn("休闲（2）", result["question"])
         self.assertIn("休闲娱乐（3）", result["question"])
+        self.assertIsNone(result["matched_type"])
+        self.assertEqual(self.paths, [TYPE_PATH])
+
+    async def test_semantic_choice_resolves_keyword_ambiguity(self):
+        rows = [
+            {"id": 2, "name": "休闲", "icon": "a.png", "sort": 1},
+            {"id": 3, "name": "休闲娱乐", "icon": "b.png", "sort": 2},
+        ]
+        self.overrides[TYPE_PATH] = lambda _: httpx2.Response(200, json=ok(rows))
+        model = FakeListChatModel(responses=['{"type_id":2,"reason":"休闲"}'])
+        result = await self.run_graph(category_mapper=SemanticCategoryMapper(model))
+        self.assertEqual(result["matched_type"], {
+            "type_id": 2, "name": "休闲", "match": "semantic",
+        })
+        self.assertIsNone(result["question"])
+        self.assertIn(NEARBY_PATH, self.paths)
+
+    async def test_semantic_null_asks_even_when_keyword_matches(self):
+        model = FakeListChatModel(responses=['{"type_id":null,"reason":"休闲"}'])
+        result = await self.run_graph(category_mapper=SemanticCategoryMapper(model))
+        self.assertEqual(result["status"], "needs_input")
+        self.assertIn("参考分类有 休闲", result["question"])
+        self.assertEqual(self.paths, [TYPE_PATH])
+
+    async def test_mapper_errors_fall_back_to_keywords_with_reason_code(self):
+        class UnavailableMapper:
+            async def choose(self, preference_text, items):
+                raise RuntimeError("provider unavailable")
+
+        model = FakeListChatModel(responses=['{"type_id":999,"reason":"休闲"}'])
+        for mapper, code in [
+            (SemanticCategoryMapper(model), "model_output_error"),
+            (UnavailableMapper(), "model_call_error"),
+        ]:
+            with self.subTest(code=code):
+                result = await self.run_graph(category_mapper=mapper)
+                self.assertEqual(result["matched_type"]["match"], "exact")
+                self.assertIn(
+                    "语义匹配失败，已退回关键词匹配；结果仅按分类名包含关系匹配。",
+                    result["limitations"],
+                )
+                self.assertEqual(result["errors"][0]["code"], code)
+
+    async def test_mapper_timeout_with_budget_falls_back_to_keywords(self):
+        class TimedOutMapper:
+            async def choose(self, preference_text, items):
+                raise TimeoutError("provider timed out")
+
+        result = await self.run_graph(category_mapper=TimedOutMapper(), budget=RunBudget())
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["matched_type"]["match"], "exact")
+        self.assertEqual(result["errors"][0]["code"], "model_call_error")
+
+    async def test_semantic_mapper_timeout_does_not_fall_back_to_keywords(self):
+        class SlowMapper:
+            async def choose(self, preference_text, items):
+                await asyncio.sleep(0.3)
+
+        result = await self.run_graph(
+            category_mapper=SlowMapper(),
+            budget=RunBudget(max_seconds=0.2),
+        )
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["errors"][0]["code"], "timeout")
         self.assertIsNone(result["matched_type"])
         self.assertEqual(self.paths, [TYPE_PATH])
 
@@ -186,8 +257,8 @@ class DecisionGraphTests(unittest.IsolatedAsyncioTestCase):
             now[0] = 31.0
             return route(request)
 
-        def create_context(client, *, budget):
-            return AgentContext(client, budget=budget, clock=lambda: now[0])
+        def create_context(client, **options):
+            return AgentContext(client, clock=lambda: now[0], **options)
 
         self.overrides[TYPE_PATH] = slow_category
         with patch("app.agent.graph.AgentContext", side_effect=create_context):

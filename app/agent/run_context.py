@@ -6,6 +6,7 @@ import time
 
 from langchain_core.tools import StructuredTool
 
+from app.agent.category_mapper import SemanticCategoryMapper
 from app.agent.tools import build_tools
 
 
@@ -28,11 +29,15 @@ class RunLimitExceeded(Exception):
 
 
 class AgentContext:
-    def __init__(self, client, *, budget=None, clock=time.monotonic):
+    def __init__(
+        self, client, *, budget=None, clock=time.monotonic,
+        category_mapper: SemanticCategoryMapper | None = None,
+    ):
         self.tools: dict[str, StructuredTool] = {
             tool.name: tool for tool in build_tools(client)
         }
         self.budget = budget or RunBudget()
+        self.category_mapper = category_mapper
         self._clock = clock
         self._started = clock()
         self._tool_calls = 0

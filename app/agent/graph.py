@@ -9,6 +9,7 @@ from pydantic import Field, TypeAdapter
 
 from app.agent import nodes
 from app.agent.business_client import BusinessAPIClient
+from app.agent.category_mapper import SemanticCategoryMapper
 from app.agent.run_context import AgentContext, RunBudget, RunLimitExceeded
 from app.agent.schemas import DecisionRequest
 from app.agent.state import DecisionState
@@ -78,6 +79,7 @@ async def run_decision(
     bill_amount_fen: int | None = None,
     budget: RunBudget | None = None,
     conditions_confirmed: bool = False,
+    category_mapper: SemanticCategoryMapper | None = None,
 ) -> dict:
     initial: DecisionState = {
         "request": request.model_dump(mode="json"),
@@ -97,6 +99,6 @@ async def run_decision(
         "steps": [],
         "tool_calls": 0,
     }
-    context = AgentContext(client, budget=budget)
+    context = AgentContext(client, budget=budget, category_mapper=category_mapper)
     result = await build_graph(context).ainvoke(initial)
     return result | {"limitations": list(dict.fromkeys(result["limitations"]))}
