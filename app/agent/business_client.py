@@ -1,21 +1,32 @@
-"""Agent 通过业务 API 获取数据的异步客户端。"""
+"""Agent 通过固定业务 API 获取只读资料和确定性费用情景。"""
 
 import asyncio
 from typing import Literal
 
 import httpx2
-from pydantic import ValidationError
 
 from app.agent.adapters import (
     EvidencePage,
-    EvidenceResponseError,
     parse_evidence_response,
+)
+from app.agent.decision_adapters import (
+    parse_expense_response,
+    parse_nearby_response,
+    parse_shop_types_response,
+    parse_vouchers_response,
+)
+from app.agent.decision_inputs import (
+    EstimateExpenseInput,
+    EvidenceToolInput,
+    NearbyToolInput,
+    SearchShopsInput,
+    ShopToolInput,
 )
 from app.agent.shop_adapters import (
     ShopSearchPage,
-    ShopSearchResponseError,
     parse_shop_search_response,
 )
+
 
 ErrorCode = Literal[
     "timeout",
@@ -44,7 +55,7 @@ class BusinessAPIError(Exception):
 
 
 class BusinessAPIClient:
-    """使用服务端提供的 HTTP 客户端和当前用户 Token。"""
+    """HTTP 客户端和当前用户 Token 由服务端调用方注入。"""
 
     def __init__(
         self,
@@ -54,23 +65,24 @@ class BusinessAPIClient:
     ):
         if not isinstance(token, str) or not token.strip():
             raise ValueError("必须提供当前用户的原始 Token")
-
         self._http = http
         self._token = token.strip()
 
-    async def _get_json(
-            self,
-            path: str,
-            *,
-            params: dict[str, str | int],
+    async def _request_json(
+        self,
+        method: str,
+        path: str,
+        *,
+        params=None,
+        body=None,
     ) -> dict:
-        """统一处理固定业务接口的请求和响应信封。"""
-
         try:
             async with asyncio.timeout(10):
-                response = await self._http.get(
+                response = await self._http.request(
+                    method,
                     path,
                     params=params,
+                    json=body,
                     headers={
                         "Authorization": f"Bearer {self._token}",
                     },
@@ -79,11 +91,13 @@ class BusinessAPIClient:
                 )
         except (httpx2.TimeoutException, TimeoutError):
             raise BusinessAPIError(
-                "timeout", "业务接口请求超时"
+                "timeout",
+                "业务接口请求超时",
             ) from None
         except httpx2.RequestError:
             raise BusinessAPIError(
-                "transport", "无法连接业务接口或读取响应"
+                "transport",
+                "无法连接业务接口或读取响应",
             ) from None
 
         if response.status_code == 401:
@@ -92,7 +106,6 @@ class BusinessAPIClient:
                 "登录状态失效",
                 status_code=401,
             )
-
         if response.status_code == 403:
             raise BusinessAPIError(
                 "forbidden",
@@ -118,92 +131,173 @@ class BusinessAPIClient:
         if not isinstance(payload, dict):
             raise BusinessAPIError(
                 "invalid_response",
-                "业务接口响应必须是 JSON 对象",
+                "业务接口响应必须是对象",
             )
-
         if payload.get("success") is False:
             raise BusinessAPIError(
-                "business_error", "业务接口返回业务失败"
+                "business_error",
+                "业务接口返回业务失败",
             )
-
         if payload.get("success") is not True:
             raise BusinessAPIError(
                 "invalid_response",
-                "业务接口缺少合法的成功标记",
+                "业务接口缺少合法成功标记",
             )
-
         return payload
 
-    async def get_shop_evidence(
-            self,
-            shop_id: int,
-            *,
-            current: int = 1,
-    ) -> EvidencePage:
-        """请求一页商铺证据，并校验响应。"""
-
-        if type(shop_id) is not int or shop_id <= 0:
-            raise ValueError("shop_id 必须是正整数")
-        if type(current) is not int or current <= 0:
-            raise ValueError("current 必须是正整数")
-
-        payload = await self._get_json(
-            f"/api/shop/{shop_id}/evidence",
-            params={"current": current},
+    async def _get_json(self, path: str, *, params=None) -> dict:
+        return await self._request_json(
+            "GET",
+            path,
+            params=params,
         )
 
+    @staticmethod
+    def _parse(parser, payload, **kwargs):
         try:
-            page = parse_evidence_response(
-                payload,
-                expected_shop_id=shop_id,
-            )
-        except (EvidenceResponseError, ValidationError):
+            return parser(payload, **kwargs)
+        except ValueError:
             raise BusinessAPIError(
                 "invalid_response",
-                "证据接口返回的数据不符合契约",
+                "业务接口响应不符合数据契约",
             ) from None
 
-        if page.current != current:
+    async def get_shop_evidence(
+        self,
+        shop_id: int,
+        *,
+        current: int = 1,
+    ) -> EvidencePage:
+        args = EvidenceToolInput(
+            shop_id=shop_id,
+            current=current,
+        )
+        payload = await self._get_json(
+            f"/api/shop/{args.shop_id}/evidence",
+            params={"current": args.current},
+        )
+        page = self._parse(
+            parse_evidence_response,
+            payload,
+            expected_shop_id=args.shop_id,
+        )
+        if page.current != args.current:
             raise BusinessAPIError(
                 "invalid_response",
-                "证据接口返回的页码与请求不一致",
+                "证据响应页码与请求不一致",
             )
-
         return page
 
     async def search_shops(
-            self,
-            keyword: str,
-            *,
-            current: int = 1,
+        self,
+        keyword: str,
+        *,
+        current: int = 1,
     ) -> ShopSearchPage:
-        """按商铺名称片段查询；不判断距离或预算。"""
-
-        if not isinstance(keyword, str):
-            raise ValueError("keyword 必须是字符串")
-
-        keyword = keyword.strip()
-        if not keyword or len(keyword) > 100:
-            raise ValueError("keyword 长度必须为 1–100")
-
-        if type(current) is not int or current <= 0:
-            raise ValueError("current 必须是正整数")
-
+        args = SearchShopsInput(
+            keyword=keyword,
+            current=current,
+        )
         payload = await self._get_json(
             "/api/shop/of/name",
             params={
-                "name": keyword,
-                "current": current,
+                "name": args.keyword,
+                "current": args.current,
             },
         )
+        return self._parse(
+            parse_shop_search_response,
+            payload,
+            requested_current=args.current,
+        )
 
-        try:
-            return parse_shop_search_response(
-                payload,
-                requested_current=current,
-            )
-        except (ShopSearchResponseError, ValidationError):
-            raise BusinessAPIError(
-                "invalid_response",
-                "商铺检索响应不符合契约",
-            ) from None
+    async def list_shop_types(self) -> dict:
+        payload = await self._get_json("/api/shop-type/list")
+        return self._parse(parse_shop_types_response, payload)
+
+    async def search_nearby_shops(
+        self,
+        type_id: int,
+        x: float,
+        y: float,
+        radius: int,
+        *,
+        current: int = 1,
+    ) -> dict:
+        args = NearbyToolInput(
+            type_id=type_id,
+            x=x,
+            y=y,
+            radius=radius,
+            current=current,
+        )
+        payload = await self._get_json(
+            "/api/shop/of/type",
+            params={
+                "typeId": args.type_id,
+                "current": args.current,
+                "x": args.x,
+                "y": args.y,
+                "radius": args.radius,
+            },
+        )
+        return self._parse(
+            parse_nearby_response,
+            payload,
+            request=args,
+        )
+
+    async def list_vouchers(self, shop_id: int) -> dict:
+        args = ShopToolInput(shop_id=shop_id)
+        payload = await self._get_json(
+            f"/api/voucher/list/{args.shop_id}",
+        )
+        return self._parse(
+            parse_vouchers_response,
+            payload,
+            shop_id=args.shop_id,
+        )
+
+    async def estimate_expense(
+        self,
+        shop_id: int,
+        *,
+        bill_amount: int,
+        people: int,
+        voucher_id: int | None = None,
+        conditions_confirmed: bool = False,
+    ) -> dict:
+        args = EstimateExpenseInput(
+            shop_id=shop_id,
+            bill_amount=bill_amount,
+            people=people,
+            voucher_id=voucher_id,
+            conditions_confirmed=conditions_confirmed,
+        )
+
+        if args.voucher_id is not None:
+            vouchers = await self.list_vouchers(args.shop_id)
+            if not any(
+                item["voucher_id"] == args.voucher_id
+                for item in vouchers["items"]
+            ):
+                raise BusinessAPIError(
+                    "business_error",
+                    "目标商铺的优惠列表中没有该优惠",
+                )
+
+        payload = await self._request_json(
+            "POST",
+            "/api/voucher/estimate",
+            body={
+                "billAmount": args.bill_amount,
+                "people": args.people,
+                "voucherId": args.voucher_id,
+                "conditionsConfirmed": args.conditions_confirmed,
+            },
+        )
+        return self._parse(
+            parse_expense_response,
+            payload,
+            request=args,
+        )
