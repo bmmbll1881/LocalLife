@@ -1,0 +1,74 @@
+"""单次决策共享的工具、调用次数和截止时间。"""
+
+import asyncio
+from dataclasses import dataclass
+import time
+
+from langchain_core.tools import StructuredTool
+
+from app.agent.tools import build_tools
+
+
+@dataclass(frozen=True)
+class RunBudget:
+    max_tool_calls: int = 24
+    max_seconds: float = 30.0
+    max_concurrency: int = 3
+
+    def __post_init__(self):
+        if self.max_concurrency < 1:
+            raise ValueError("max_concurrency 必须至少为 1")
+
+
+class RunLimitExceeded(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+class AgentContext:
+    def __init__(self, client, *, budget=None, clock=time.monotonic):
+        self.tools: dict[str, StructuredTool] = {
+            tool.name: tool for tool in build_tools(client)
+        }
+        self.budget = budget or RunBudget()
+        self._clock = clock
+        self._started = clock()
+        self._tool_calls = 0
+        self._slots = asyncio.Semaphore(self.budget.max_concurrency)
+
+    @property
+    def tool_calls(self) -> int:
+        return self._tool_calls
+
+    @property
+    def elapsed_seconds(self) -> float:
+        return self._clock() - self._started
+
+    def check_time(self) -> float:
+        remaining = self.budget.max_seconds - self.elapsed_seconds
+        if remaining <= 0:
+            raise RunLimitExceeded("timeout", "决策运行时间已达上限。")
+        return remaining
+
+    async def call_tool(self, name: str, /, **arguments) -> dict:
+        """返回工具信封，运行上限通过 RunLimitExceeded 报告。"""
+        tool = self.tools[name]
+        deadline = asyncio.timeout(self.check_time())
+        try:
+            async with deadline:
+                async with self._slots:
+                    self.check_time()
+                    if self.tool_calls >= self.budget.max_tool_calls:
+                        raise RunLimitExceeded(
+                            "budget_exceeded", "工具调用次数已达上限。"
+                        )
+                    self._tool_calls += 1
+                    result = await tool.ainvoke(arguments)
+                    self.check_time()
+                    return result
+        except TimeoutError as error:
+            if not deadline.expired():
+                raise
+            raise RunLimitExceeded("timeout", "决策运行时间已达上限。") from error
