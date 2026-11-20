@@ -15,10 +15,13 @@ class RunBudget:
     max_tool_calls: int = 24
     max_seconds: float = 30.0
     max_concurrency: int = 3
+    max_handoffs: int = 8
 
     def __post_init__(self):
         if self.max_concurrency < 1:
             raise ValueError("max_concurrency 必须至少为 1")
+        if self.max_handoffs < 1:
+            raise ValueError("max_handoffs 必须至少为 1")
 
 
 class RunLimitExceeded(Exception):
@@ -41,11 +44,24 @@ class AgentContext:
         self._clock = clock
         self._started = clock()
         self._tool_calls = 0
+        self._handoffs = 0
         self._slots = asyncio.Semaphore(self.budget.max_concurrency)
 
     @property
     def tool_calls(self) -> int:
         return self._tool_calls
+
+    @property
+    def handoffs(self) -> int:
+        return self._handoffs
+
+    def handoff(self) -> None:
+        self.check_time()
+        if self._handoffs >= self.budget.max_handoffs:
+            raise RunLimitExceeded(
+                "handoff_budget_exceeded", "专家委派次数已达上限。"
+            )
+        self._handoffs += 1
 
     @property
     def elapsed_seconds(self) -> float:

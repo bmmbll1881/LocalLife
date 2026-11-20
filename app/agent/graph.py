@@ -2,15 +2,15 @@
 
 from typing import Annotated
 
-from langgraph.graph import END, START, StateGraph
+from langgraph.graph import StateGraph
 from langgraph.graph.state import CompiledStateGraph
-from langgraph.types import Overwrite
 from pydantic import Field, TypeAdapter
 
 from app.agent import nodes
 from app.agent.business_client import BusinessAPIClient
 from app.agent.category_mapper import SemanticCategoryMapper
-from app.agent.run_context import AgentContext, RunBudget, RunLimitExceeded
+from app.agent.binding import add_pipeline
+from app.agent.run_context import AgentContext, RunBudget
 from app.agent.schemas import DecisionRequest
 from app.agent.state import DecisionState
 
@@ -30,46 +30,23 @@ CONFIRMED = TypeAdapter(Annotated[bool, Field(strict=True)])
 
 
 def build_graph(context: AgentContext) -> CompiledStateGraph:
-    def bind(node):
-        async def bound(state: DecisionState) -> dict:
-            try:
-                context.check_time()
-                update = await node(state, context)
-                context.check_time()
-            except RunLimitExceeded as error:
-                return {
-                    "status": "failed",
-                    "errors": [{
-                        "code": error.code,
-                        "scope": node.__name__,
-                        "message": error.message,
-                    }],
-                    "tool_calls": context.tool_calls,
-                }
-
-            if node is nodes.finalize:
-                update["limitations"] = Overwrite(update["limitations"])
-            return update | {
-                "steps": [node.__name__],
-                "tool_calls": context.tool_calls,
-            }
-
-        return bound
-
-    def next_step(state: DecisionState) -> str:
-        return "continue" if state["status"] == "running" else "stop"
-
     graph = StateGraph(DecisionState)
-    names = [node.__name__ for node in PIPELINE]
-    for node in PIPELINE:
-        graph.add_node(node.__name__, bind(node))
-    graph.add_edge(START, names[0])
-    for current, following in zip(names, names[1:]):
-        graph.add_conditional_edges(
-            current, next_step, {"continue": following, "stop": END}
-        )
-    graph.add_edge(names[-1], END)
+    add_pipeline(graph, PIPELINE, context)
     return graph.compile()
+
+
+def initial_state(
+    request: DecisionRequest, *, bill_amount_fen: int | None, conditions_confirmed: bool
+) -> DecisionState:
+    return {
+        "request": request.model_dump(mode="json"),
+        "bill_amount_fen": BILL_AMOUNT.validate_python(bill_amount_fen),
+        "conditions_confirmed": CONFIRMED.validate_python(conditions_confirmed),
+        "status": "running", "missing": [], "question": None,
+        "matched_type": None, "candidates": [], "evidence": [],
+        "vouchers": [], "expenses": [], "suggestions": [],
+        "limitations": [], "errors": [], "steps": [], "tool_calls": 0,
+    }
 
 
 async def run_decision(
@@ -81,24 +58,8 @@ async def run_decision(
     conditions_confirmed: bool = False,
     category_mapper: SemanticCategoryMapper | None = None,
 ) -> dict:
-    initial: DecisionState = {
-        "request": request.model_dump(mode="json"),
-        "bill_amount_fen": BILL_AMOUNT.validate_python(bill_amount_fen),
-        "conditions_confirmed": CONFIRMED.validate_python(conditions_confirmed),
-        "status": "running",
-        "missing": [],
-        "question": None,
-        "matched_type": None,
-        "candidates": [],
-        "evidence": [],
-        "vouchers": [],
-        "expenses": [],
-        "suggestions": [],
-        "limitations": [],
-        "errors": [],
-        "steps": [],
-        "tool_calls": 0,
-    }
+    initial = initial_state(request, bill_amount_fen=bill_amount_fen,
+                            conditions_confirmed=conditions_confirmed)
     context = AgentContext(client, budget=budget, category_mapper=category_mapper)
     result = await build_graph(context).ainvoke(initial)
     return result | {"limitations": list(dict.fromkeys(result["limitations"]))}
