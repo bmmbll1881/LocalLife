@@ -24,8 +24,8 @@ README 是唯一项目主文档，统一维护范围、运行方式、验收、�
 - 已接入 LangGraph 的只读决策流水线：分类匹配、附近或名称检索、证据、优惠资料与费用情景、引用校验，共享预算约束调用次数、截止时间与并发。第 3 步加入可选的模型需求提取和语义分类；默认不注入模型，未配置或调用失败时保持关键词匹配并标注限制。第 4 步新增 `run_supervisor`：确定性 Supervisor 通过结构化任务把工作分给商铺发现、口碑证据、优惠决策和结果校验四个专家，专家只能写自己的状态切片；单 Agent 流水线保留为默认基线。第 5 步新增库级 `run_turn`，支持多轮条件合并、账单与确认状态、`reset`、按用户隔离、TTL/LRU、并发串行以及 pipeline/Supervisor 选择。第 8 步建立结构化评测基线。第 9 步将认证 HTTP 会话迁入 MySQL，支持重启续接、整轮重跑、请求回放与并发冲突检测。库级调用仍可使用内存存储。
 - 用户、商铺、图文笔记、点赞、关注、Feed、图片等已有基础继续保留，前端以必要修复为主。
 - 优惠券只是决策资料，`type=0/1` 表示普通/限时资料，不包含库存或交易能力。
-- 当前业务验收为 **111 项通过、0 失败**。第 9 步全量 `uv run --locked pytest tests -q --tb=no` 为 **336 项通过、195 个子测试通过**。业务报告包含 120 条隔离环境清理记录，生成时间 `2026-11-21T21:33:49.024039`，LF 内容 SHA256 为 `d943b0431a1b5d43be20eb908780acdb26a92a90338f38c41e2848798b149cbd`。[业务验收记录](reports/acceptance-results.json)
-- 2026-11-18 已补齐消息、附近与其余基础页面，修复分类搜索、服务端排序、头像路径与会话同步；定位为覆盖各类店铺的“城市生活指南”。13:11 基础页面修复轮次仅运行新增 2 项回归及隔离真实 MySQL/Redis 浏览器操作，未在该轮次重跑全量测试；结果见 `reports/basic-ui-repair-results.json`。后续 13:16 和阶段 0 已执行全量测试，不能将“未重跑”延伸到后续轮次。跨浏览器与真实设备定位仍未验收。
+- 当前业务验收为 **111 项通过、0 失败**。业务报告包含 120 条隔离环境清理记录，生成于 `2026-11-21T22:12:00.302755`，LF 内容 SHA256 为 `85fb9fca475ddd547779b94582823baddd3f6d4dd7269776ec736d53210512c9`。[业务验收记录](reports/acceptance-results.json)
+- 基础页面修复与浏览器验证记录见[验收与复现](#验收与复现)。
 - **Agent 由助手按步骤实施、验收并提交推送。** 每步提供实现指南、复现命令和实测结果。本机指南与冒烟报告位于 Git 忽略的 `reports/agent-tutorial/`。步骤 1–5 已交付六个决策工具、LangGraph 流水线、可选模型需求提取、Supervisor 与四专家，以及库级多轮会话。
 
 ## 本地运行
@@ -164,21 +164,22 @@ try {
 ## 验收与复现
 
 ```powershell
-uv run pytest tests -q
+uv run --locked pytest tests -q
 ```
 
 测试使用真实 MySQL 和 Windows Redis、FastAPI ASGI TestClient。每项用例建立独立临时数据库、Redis 前缀和图片目录，结束后清理，不使用 FLUSHDB/FLUSHALL。当前测试不依赖历史订单或库存表。
 
 保留身份、签到、商铺、图文社交、Feed、图片的业务与恢复测试；交易正向用例移除，替换为“交易接口不暴露、不建立订单基础设施”的边界检查，并补充半径查询、来源引用、优惠时效和费用计算用例。结果自动更新 `reports/acceptance-results.json`，以其中的范围标签和实际通过数量为准。
 
+第 10 步发布后的减负回归共 **335 项和 188 个子测试通过**。比改动前少的一项测试及七个子测试原本只验证证据工具的错误处理，对应断言已由六工具错误矩阵覆盖。精简 Uvicorn 可选依赖后，真实 HTTP、MySQL 与 Redis 的 recovery 评测通过 **16/16**。下一阶段仍是第 11 步模型规划器对照。
+
 ### 阶段 0 基线固化（2026-11-18）
 
 - `uv run pytest tests -q`：158 passed、75 subtests passed；业务报告单独记录 106 passed、0 failed。
 - `.\.venv\Scripts\python.exe -m unittest discover -s tests/agent -p "test_*.py" -v`：50 tests，OK；与上条中的 Agent 用例重叠，不累加为新的用例总数。
 - `uv lock --check`：通过。前三个提交分别导出到独立临时目录，补验账号 21 项、基础页面 2 项及 12 个 JS 语法检查、Agent 50 项与锁文件检查，均通过；未将这些定向结果冒充每个提交的全量回归。
-- 13:11 UI 记录的 `acb1fe…` 哈希与 `acceptance_report_unchanged` 原值保留，仅描述当轮快照；13:16 的 `b08fef…` 已替代该快照，阶段 0 生成了 `finished_at=2026-11-18T13:50:10.611131`、Windows SHA256 为 `d7c48f27b20f0626e8d143ce7b107b65e99ddea17b96c50a182eeef9a78a3b8d` 的历史快照，后被本轮非 Agent 修复全量报告替代。替代关系见 `reports/basic-ui-repair-results.json` 的 `acceptance_report_history`。
-- 阶段 0 历史哈希口径：该快照按 Windows 工作区文件原始字节计算（CRLF）。其 Git LF 版本 SHA256 为 `12017069f777793d0ace2fa4936512c8ea50f8160261767e718c46406bd5e35e`；已逐字节核对，两者仅换行形式不同。跨平台核对应使用相应口径，不能直接将 Git blob 与 Windows 文件字节哈希比较。
-- 本轮结果与提交文件清单见 [baseline-freeze-results.json](reports/baseline-freeze-results.json)。已有浏览器截图和联调记录作为历史证据保留，本轮没有重新执行浏览器验收、真实 Agent 联调或静态页面验收器，也未修改断言或 Agent 行为。
+- 基础页面修复补齐了消息和附近入口，并修复分类搜索、服务端排序、头像路径和会话同步。13:11 验证了新增的两项回归和隔离浏览器流程。13:16 与阶段 0 分别执行了全量回归。各次快照及其替代关系见[基础页面修复报告](reports/basic-ui-repair-results.json)。
+- 阶段 0 的提交文件清单、验证边界及 Windows CRLF 与 Git LF 两种哈希见[基线固化报告](reports/baseline-freeze-results.json)。
 
 ### 非 Agent 遗留项修复（2026-11-18）
 
