@@ -41,9 +41,13 @@ class FakeService:
 
     def start(self):
         self.started = True
+        self.agent_sessions = session.InMemorySessionStore()
 
     def close(self):
         self.closed = True
+
+    def auth_epoch(self):
+        return 0
 
     def rows(self, sql, params):
         assert "tb_shop" in sql

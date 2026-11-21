@@ -27,8 +27,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-SUITES = ("golden", "safety", "topology", "live")
+SUITES = ("golden", "safety", "topology", "live", "recovery")
 CASES_MODULE = "scripts.agent_eval_cases"
+SUITE_MODULES = {"recovery": "scripts.agent_recovery_cases"}
 DEFAULT_OUTPUT_DIR = ROOT / "reports" / "agent-eval"
 FIXTURE_ATTRS = ("FIXTURE_PATH", "FIXTURES_DIR", "FIXTURE_FILES")
 REQUIRED_METRICS = {
@@ -41,6 +42,10 @@ LIMITATIONS = (
     "耗时由运行器独立计时，不采用用例上报的时间；总耗时包含导入用例模块的开销。",
     "报告不含异常消息、提示词、Token、请求头或环境变量值。",
     "本基线使用结构化输入，外部模型 token 和费用未知；记录的 0 仅指已执行的无模型用例。",
+)
+RECOVERY_NOTE = (
+    "恢复套件通过 TCP HTTP 调用 Uvicorn，应用使用独立 MySQL 库和 Windows Redis 命名空间。"
+    "模型强制禁用。tool_calls 来自完成轮次，killed_turn_tool_attempts 记录中断轮次的调用尝试。"
 )
 
 
@@ -115,12 +120,12 @@ def _cases_module_sha256(module: ModuleType | None) -> str | None:
     return _sha256_path(Path(origin))
 
 
-def _dataset(module: ModuleType | None, suite: str) -> dict[str, Any]:
+def _dataset(module: ModuleType | None, suite: str, module_name: str) -> dict[str, Any]:
     version = getattr(module, "DATASET_VERSION", None) if module else None
     return {
         "suite": suite,
         "version": version if isinstance(version, str) and version else None,
-        "cases_module": CASES_MODULE,
+        "cases_module": module_name,
         "cases_module_sha256": _cases_module_sha256(module),
         "hash_text_newlines": "LF for .py and .json",
         "fixtures": _module_fixtures(module),
@@ -296,7 +301,7 @@ def _build_report(
         "error": error,
         "cases": cases,
         "metrics": _aggregate(cases, elapsed),
-        "limitations": list(LIMITATIONS),
+        "limitations": list(LIMITATIONS) + ([RECOVERY_NOTE] if suite == "recovery" else []),
     }
 
 
@@ -354,11 +359,12 @@ def main(argv: list[str] | None = None) -> int:
 
     started = time.perf_counter()
     module: ModuleType | None = None
+    module_name = SUITE_MODULES.get(args.suite, CASES_MODULE)
     error: dict[str, Any] | None = None
     cases: list[dict[str, Any]] = []
 
     try:
-        module = importlib.import_module(CASES_MODULE)
+        module = importlib.import_module(module_name)
     except Exception as load_error:
         error = {"type": "CasesModuleUnavailable", "exception_type": _error_name(load_error)}
     else:
@@ -383,7 +389,7 @@ def main(argv: list[str] | None = None) -> int:
     elapsed = time.perf_counter() - started
     report = _build_report(
         suite=args.suite,
-        dataset=_dataset(module, args.suite),
+        dataset=_dataset(module, args.suite, module_name),
         cases=cases,
         error=error,
         elapsed=elapsed,

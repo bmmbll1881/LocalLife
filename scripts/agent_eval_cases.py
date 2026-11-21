@@ -20,6 +20,7 @@ from app import agent_api, main
 from app.agent.business_client import BusinessAPIClient, BusinessAPIError
 from app.agent.llm import ModelNotConfigured
 from app.agent.run_context import AgentContext, RunLimitExceeded
+from app.agent.session import InMemorySessionStore
 from app.agent.tasks import AgentRole
 from app.agent.trace import READ_ONLY_TOOLS
 
@@ -38,6 +39,7 @@ NO_MODEL = {"tokens": 0, "cost": 0}
 class FixtureStorage:
     def __init__(self):
         self.redis = self.db = self
+        self.agent_sessions = InMemorySessionStore()
         self.fixture = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
         for voucher in self.fixture["vouchers"]:
             for field in ("begin_time", "end_time"):
@@ -49,6 +51,9 @@ class FixtureStorage:
 
     def close(self):
         pass
+
+    def auth_epoch(self):
+        return 0
 
     def hgetall(self, key):
         users = {"login:token:eval-user-a-sentinel": "1", "login:token:eval-user-b-sentinel": "2"}

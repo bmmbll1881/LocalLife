@@ -83,9 +83,18 @@ def create_user(svc, phone: str, *, password: str | None = None, nick_name: str 
         return svc.db.one("SELECT * FROM tb_user WHERE id=:id", {"id": identifier})
 
 
-def issue_token(svc, row: dict) -> str:
+def require_auth_epoch(svc) -> int:
+    epoch = svc.auth_epoch()
+    if epoch is None:
+        raise BusinessError("示例库正在重建，请稍后登录")
+    return epoch
+
+
+def issue_token(svc, row: dict, *, epoch: int | None = None) -> str:
     """Create a session token and mirror it into Redis."""
 
+    if epoch is None:
+        epoch = require_auth_epoch(svc)
     token = secrets.token_hex(16)
     with svc.redis.pipeline() as pipe:
         # The stored hash uses nickName for Java compatibility.
@@ -93,6 +102,7 @@ def issue_token(svc, row: dict) -> str:
             "id": str(row["id"]),
             "nickName": row["nick_name"] or "",
             "icon": row["icon"] or "",
+            "auth_epoch": str(epoch),
         })
         pipe.expire("login:token:" + token, TOKEN_TTL_SECONDS)
         pipe.execute()
@@ -103,9 +113,10 @@ def login_with_code(svc, phone: str, code: str) -> str:
     """Log in with a phone verification code, registering the account if needed."""
 
     require_phone(phone)
+    epoch = require_auth_epoch(svc)
     check_code(svc, phone, code)
     row = create_user(svc, phone)
-    return issue_token(svc, row)
+    return issue_token(svc, row, epoch=epoch)
 
 
 def login_with_password(svc, phone: str, password: str) -> str:
@@ -119,6 +130,7 @@ def login_with_password(svc, phone: str, password: str) -> str:
     require_phone(phone)
     if not password:
         raise BusinessError("请输入密码")
+    epoch = require_auth_epoch(svc)
     row = svc.db.one("SELECT * FROM tb_user WHERE phone=:phone LIMIT 1", {"phone": phone})
     if not row:
         raise BusinessError("账号不存在，请先用验证码登录注册")
@@ -139,7 +151,7 @@ def login_with_password(svc, phone: str, password: str) -> str:
             raise BusinessError("手机号或密码不正确")
         if needs_rehash(stored):
             svc.db.update("tb_user", row["id"], {"password": hash_password(password)})
-        token = issue_token(svc, row)
+        token = issue_token(svc, row, epoch=epoch)
         svc.redis.delete(failure_key)
         return token
 
@@ -149,10 +161,11 @@ def register_with_password(svc, phone: str, password: str, nick_name: str | None
 
     require_phone(phone)
     validate_password(password)
+    epoch = require_auth_epoch(svc)
     if svc.db.one("SELECT id FROM tb_user WHERE phone=:phone LIMIT 1", {"phone": phone}):
         raise BusinessError("该手机号已注册，请直接登录")
     row = create_user(svc, phone, password=password, nick_name=nick_name)
-    return issue_token(svc, row)
+    return issue_token(svc, row, epoch=epoch)
 
 
 def change_password(svc, user_id: int, old_password: str, new_password: str) -> None:

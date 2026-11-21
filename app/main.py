@@ -9,7 +9,6 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from app.agent.llm import ModelNotConfigured, build_chat_model
-from app.agent.session import InMemorySessionStore
 from app.agent_api import router as agent_router
 from app.api import router
 from app.config import ROOT, settings
@@ -28,7 +27,7 @@ async def lifespan(app):
     try:
         await run_in_threadpool(svc.start)
         async with AsyncExitStack() as stack:
-            app.state.agent_sessions = InMemorySessionStore()
+            app.state.agent_sessions = svc.agent_sessions
             async def agent_business_app(scope, receive, send):
                 internal_scope = {**scope, "locallife.agent.internal": True}
                 await app(internal_scope, receive, send)

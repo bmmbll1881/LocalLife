@@ -1,14 +1,11 @@
-﻿"""单进程内存中的多轮会话入口。
-
-限制：只支持一个进程、一个事件循环；不提供持久化、跨进程共享、鉴权或长期记忆。
-`user_id` 只是命名空间，HTTP 接入必须从认证上下文取值。
-"""
+﻿"""多轮会话入口及供单进程调用和测试使用的内存存储。"""
 
 import asyncio
 import time
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
+from hashlib import sha256
 from typing import Annotated, Any, Literal, Protocol
 from uuid import uuid4
 
@@ -107,6 +104,23 @@ class TurnResult(AgentModel):
     decision: dict[str, Any]
 
 
+@dataclass(frozen=True)
+class TurnKey:
+    digest: str
+    fingerprint: str
+
+    @classmethod
+    def from_request(cls, key: str, request: TurnRequest):
+        return cls(
+            sha256(key.encode("utf-8")).hexdigest(),
+            sha256(request.model_dump_json().encode("utf-8")).hexdigest(),
+        )
+
+    def check(self, fingerprint: str):
+        if fingerprint != self.fingerprint:
+            raise SessionConflict("idempotency_conflict", "幂等键已用于不同的轮次输入。")
+
+
 def merge_conditions(
     current: DecisionRequest, update: DecisionRequest
 ) -> DecisionRequest:
@@ -124,6 +138,21 @@ class AgentSession:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     in_flight: int = 0
     last_seen: float = 0.0
+    replays: dict[str, tuple[str, TurnResult]] = field(default_factory=dict)
+
+    async def replay(self, key: TurnKey) -> TurnResult | None:
+        entry = self.replays.get(key.digest)
+        if entry is None:
+            return None
+        fingerprint, result = entry
+        key.check(fingerprint)
+        return result.model_copy(deep=True)
+
+    async def commit(self, state: SessionState, result: TurnResult,
+                     key: TurnKey | None, *, reset: bool):
+        if key is not None:
+            self.replays[key.digest] = (key.fingerprint, result.model_copy(deep=True))
+        self.state = state
 
 
 class SessionLimitExceeded(RuntimeError):
@@ -134,14 +163,29 @@ class SessionLimitExceeded(RuntimeError):
         self.code, self.message = code, message
 
 
+class SessionConflict(RuntimeError):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code, self.message = code, message
+
+
+class SessionTurn(Protocol):
+    state: SessionState
+
+    async def replay(self, key: TurnKey) -> TurnResult | None: ...
+
+    async def commit(self, state: SessionState, result: TurnResult,
+                     key: TurnKey | None, *, reset: bool): ...
+
+
 class SessionStore(Protocol):
-    """会话存储接口；后续可用 MySQL 实现替换内存版本。"""
+    """一次 acquire 内串行读写同一用户的同一会话。"""
 
     max_turns: int
 
     def acquire(
-        self, user_id: int, session_id: str
-    ) -> AbstractAsyncContextManager[AgentSession]: ...
+        self, user_id: int, session_id: str, *, auth_epoch: int | None = None
+    ) -> AbstractAsyncContextManager[SessionTurn]: ...
 
     async def delete(self, user_id: int, session_id: str) -> bool: ...
 
@@ -195,7 +239,7 @@ class InMemorySessionStore:
         return AgentSession(state=state, last_seen=self._clock())
 
     @asynccontextmanager
-    async def acquire(self, user_id: int, session_id: str):
+    async def acquire(self, user_id: int, session_id: str, *, auth_epoch: int | None = None):
         key = (user_id, session_id)
         async with self._lock:
             self._prune_locked()
@@ -241,6 +285,8 @@ async def run_turn(
     supervisor: Supervisor | None = None,
     allowed_tools: frozenset[str] = READ_ONLY_TOOLS,
     trace: TurnTrace | None = None,
+    idempotency_key: str | None = None,
+    auth_epoch: int | None = None,
 ) -> TurnResult:
     """执行一轮会话。
 
@@ -248,8 +294,18 @@ async def run_turn(
     预算从拿到会话锁后开始计时，等待锁的时间不计入本轮。
     """
     budget = budget or RunBudget()
-    session_id = request.session_id or uuid4().hex
-    async with store.acquire(request.user_id, session_id) as session:
+    key = TurnKey.from_request(idempotency_key, request) if idempotency_key is not None else None
+    session_id = request.session_id
+    if session_id is None:
+        session_id = (
+            sha256(f"locallife-turn:{request.user_id}:{key.digest}".encode()).hexdigest()[:32]
+            if key is not None else uuid4().hex
+        )
+    async with store.acquire(request.user_id, session_id, auth_epoch=auth_epoch) as session:
+        if key is not None:
+            replay = await session.replay(key)
+            if replay is not None:
+                return replay
         if not request.reset and len(session.state.turns) >= store.max_turns:
             raise SessionLimitExceeded("max_turns_exceeded", "会话轮次已达上限。")
         started = time.monotonic()
@@ -342,11 +398,12 @@ async def run_turn(
             orchestration=request.orchestration,
             decision=decision,
         )
-        session.state = session.state.model_copy(update={
+        next_state = session.state.model_copy(update={
             "conditions": next_conditions.model_copy(deep=True),
             "bill_amount_fen": next_bill,
             "conditions_confirmed": next_confirmed,
             "turns": new_turns,
             "updated_at": now,
         })
+        await session.commit(next_state, result, key, reset=request.reset)
         return result

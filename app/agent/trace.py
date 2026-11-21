@@ -17,7 +17,7 @@ ERROR_CODES = frozenset({
     "timeout", "transport", "http_status", "business_error", "invalid_response",
     "invalid_input", "internal_error", "tool_error", "expert_failed",
     "max_turns_exceeded", "session_capacity", "model_unavailable", "intent_error",
-    "cancelled",
+    "cancelled", "idempotency_conflict", "session_in_flight", "session_reset_in_progress",
 })
 
 

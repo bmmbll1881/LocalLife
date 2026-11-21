@@ -18,9 +18,11 @@ COLUMNS = {
 
 
 class Database:
-    def __init__(self):
+    def __init__(self, *, pool_timeout=30, hide_parameters=False):
         self.engine = create_engine(settings.database_url, pool_pre_ping=True,
-                                    pool_recycle=1800, connect_args={"connect_timeout": 5, "read_timeout": 10,
+                                    pool_recycle=1800, pool_timeout=pool_timeout,
+                                    hide_parameters=hide_parameters,
+                                    connect_args={"connect_timeout": 5, "read_timeout": 10,
                                         "write_timeout": 10, "init_command": "SET SESSION innodb_lock_wait_timeout=5"})
 
     @contextmanager

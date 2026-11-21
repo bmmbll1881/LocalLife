@@ -1,14 +1,16 @@
 import asyncio
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 
 from app.agent.business_client import BusinessAPIClient
 from app.agent.intent import IntentError
 from app.agent.llm import ModelNotConfigured
 from app.agent.run_context import RunLimitExceeded
 from app.agent.schemas import AgentModel
-from app.agent.session import SessionLimitExceeded, TurnInput, TurnRequest, TurnResult, run_turn
+from app.agent.session import (
+    SessionConflict, SessionLimitExceeded, TurnInput, TurnRequest, TurnResult, run_turn,
+)
 from app.agent.trace import TRACE_HEADER, TurnTrace
 from app.security import authorization_token, required_user
 
@@ -22,7 +24,15 @@ class TurnResponse(AgentModel):
 
 
 @router.post("/turn", response_model=TurnResponse)
-async def turn(body: TurnInput, request: Request, response: Response, user=Depends(required_user)):
+async def turn(
+    body: TurnInput,
+    request: Request,
+    response: Response,
+    user=Depends(required_user),
+    idempotency_key: Annotated[
+        str | None, Header(min_length=1, max_length=128, pattern=r"^[!-~]+$")
+    ] = None,
+):
     trace = TurnTrace(body.orchestration)
     headers = {TRACE_HEADER: trace.trace_id}
     state = request.app.state
@@ -33,12 +43,17 @@ async def turn(body: TurnInput, request: Request, response: Response, user=Depen
         client = BusinessAPIClient(state.agent_http, token=authorization_token(request))
         result = await run_turn(
             state.agent_sessions, client, turn_request, model=state.agent_model, trace=trace,
+            idempotency_key=idempotency_key,
+            auth_epoch=request.state.auth_epoch,
         )
         output = TurnResponse(data=result)
         errors = tuple(error.get("code") for error in result.decision.get("errors", []))
         status = result.decision["status"]
         response.headers.update(headers)
         return output
+    except SessionConflict as error:
+        errors = (error.code,)
+        raise HTTPException(409, error.message, headers=headers) from None
     except SessionLimitExceeded as error:
         limited = error.code == "max_turns_exceeded"
         errors = ("max_turns_exceeded" if limited else "session_capacity",)

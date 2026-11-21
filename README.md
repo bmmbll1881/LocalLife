@@ -10,8 +10,8 @@ README 是唯一项目主文档，统一维护范围、运行方式、验收、�
 
 面向后端与 AI 应用岗位的面试展示项目：以可运行的本地生活业务为底座，重点展示 **LangGraph 编排、Supervisor 多 Agent、结构化工具调用与可追溯证据** 的工程实现，并把长期记忆与 Agent 评测作为下一阶段主线。
 
-- **已经落地**：FastAPI 业务与静态前端；只读 LangGraph 决策流水线；Supervisor + 四专家 Agent、结构化 handoff、状态切片隔离、最大委派深度 1 与共享 handoff 预算；工具调用次数、截止时间与并发共享预算；六类结构化业务工具；严格输出契约与引用校验；整数金额的确定性费用情景；可选的模型需求提取与语义分类（未配置或失败时退回关键词匹配并标注限制）；P1 鉴权失败传播与数值原文依据校验；带认证的 HTTP 多轮会话、单进程内存存储、工具允许列表及每轮安全追踪；Agent 单测与全量回归。
-- **面试展示重点（规划中）**：Supervisor 的模型规划器；画像、情节、语义三层长期记忆与 memory 评测；MySQL 会话持久化、中断恢复、节点级观测与模型成本记录。
+- **已经落地**：FastAPI 业务与静态前端；只读 LangGraph 决策流水线；Supervisor + 四专家 Agent、结构化 handoff、状态切片隔离、最大委派深度 1 与共享 handoff 预算；工具调用次数、截止时间与并发共享预算；六类结构化业务工具；严格输出契约与引用校验；整数金额的确定性费用情景；可选的模型需求提取与语义分类（未配置或失败时退回关键词匹配并标注限制）；P1 鉴权失败传播与数值原文依据校验；带认证的 HTTP 多轮会话、MySQL 轮次级恢复、工具允许列表及每轮安全追踪；Agent 单测与全量回归。
+- **面试展示重点（规划中）**：Supervisor 的模型规划器；画像、情节、语义三层长期记忆与 memory 评测；节点级恢复与观测；模型成本记录。
 - **设计参考**：LangGraph 的 supervisor/checkpointer 示例、OpenAI Agents SDK 的 agents-as-tools、Anthropic 的多 Agent 研究系统、Temporal 的 durable execution。只借鉴编排、状态、记忆与评测模式，不照搬交易链路或通用 Agent 平台。
 - **工程边界**：不执行交易；用户笔记和外部文本是不可信资料；费用只做确定性整数计算；未实现项在本 README 中保持未完成标记。
 
@@ -21,10 +21,10 @@ README 是唯一项目主文档，统一维护范围、运行方式、验收、�
 
 **项目不包含任何交易执行。** 秒杀下单、库存预扣、订单消费、订单结果/补偿对账和支付请求弹窗已从运行代码与前端移除；购买、领券、支付、退款、核销和商户结算均不在范围内，也不列为延期功能。
 
-- 已接入 LangGraph 的只读决策流水线：分类匹配、附近或名称检索、证据、优惠资料与费用情景、引用校验，共享预算约束调用次数、截止时间与并发。第 3 步加入可选的模型需求提取和语义分类；默认不注入模型，未配置或调用失败时保持关键词匹配并标注限制。第 4 步新增 `run_supervisor`：确定性 Supervisor 通过结构化任务把工作分给商铺发现、口碑证据、优惠决策和结果校验四个专家，专家只能写自己的状态切片；单 Agent 流水线保留为默认基线。第 5 步新增库级 `run_turn`，支持多轮条件合并、账单与确认状态、`reset`、按用户隔离、TTL/LRU、并发串行以及 pipeline/Supervisor 选择。会话目前使用单进程内存，长期记忆、持久化和中断恢复待实现。第 8 步已交付结构化评测基线。
+- 已接入 LangGraph 的只读决策流水线：分类匹配、附近或名称检索、证据、优惠资料与费用情景、引用校验，共享预算约束调用次数、截止时间与并发。第 3 步加入可选的模型需求提取和语义分类；默认不注入模型，未配置或调用失败时保持关键词匹配并标注限制。第 4 步新增 `run_supervisor`：确定性 Supervisor 通过结构化任务把工作分给商铺发现、口碑证据、优惠决策和结果校验四个专家，专家只能写自己的状态切片；单 Agent 流水线保留为默认基线。第 5 步新增库级 `run_turn`，支持多轮条件合并、账单与确认状态、`reset`、按用户隔离、TTL/LRU、并发串行以及 pipeline/Supervisor 选择。第 8 步建立结构化评测基线。第 9 步将认证 HTTP 会话迁入 MySQL，支持重启续接、整轮重跑、请求回放与并发冲突检测。库级调用仍可使用内存存储。
 - 用户、商铺、图文笔记、点赞、关注、Feed、图片等已有基础继续保留，前端以必要修复为主。
 - 优惠券只是决策资料，`type=0/1` 表示普通/限时资料，不包含库存或交易能力。
-- 当前业务验收为 **111 项通过、0 失败**。第 8 步全量 `uv run --locked pytest tests -q --tb=no` 为 **329 项通过、195 个子测试通过**。业务报告包含 113 条隔离环境清理记录，生成时间 `2026-11-21T20:30:46.856205`，LF 内容 SHA256 为 `88610378118381ebddd38b1670fab8fbc717fafeef7e5ad098546b86d070ebae`。[业务验收记录](reports/acceptance-results.json)
+- 当前业务验收为 **111 项通过、0 失败**。第 9 步全量 `uv run --locked pytest tests -q --tb=no` 为 **336 项通过、195 个子测试通过**。业务报告包含 120 条隔离环境清理记录，生成时间 `2026-11-21T21:33:49.024039`，LF 内容 SHA256 为 `d943b0431a1b5d43be20eb908780acdb26a92a90338f38c41e2848798b149cbd`。[业务验收记录](reports/acceptance-results.json)
 - 2026-11-18 已补齐消息、附近与其余基础页面，修复分类搜索、服务端排序、头像路径与会话同步；定位为覆盖各类店铺的“城市生活指南”。13:11 基础页面修复轮次仅运行新增 2 项回归及隔离真实 MySQL/Redis 浏览器操作，未在该轮次重跑全量测试；结果见 `reports/basic-ui-repair-results.json`。后续 13:16 和阶段 0 已执行全量测试，不能将“未重跑”延伸到后续轮次。跨浏览器与真实设备定位仍未验收。
 - **Agent 由助手按步骤实施、验收并提交推送。** 每步提供实现指南、复现命令和实测结果。本机指南与冒烟报告位于 Git 忽略的 `reports/agent-tutorial/`。步骤 1–5 已交付六个决策工具、LangGraph 流水线、可选模型需求提取、Supervisor 与四专家，以及库级多轮会话。
 
@@ -74,13 +74,13 @@ MySQL 需要系统服务 `MySQL80` 处于运行状态；Redis 由 `scripts\start
 ```powershell
 # 全新示例环境；拒绝覆盖已有业务表
 .\.venv\Scripts\python.exe scripts\init_database.py --seed
-# 已有本项目数据库；保留原数据并升级优惠资料有效期等结构
+# 已有本项目数据库；保留原数据并增量创建会话表
 .\.venv\Scripts\python.exe scripts\upgrade_database.py
 # 从同一实例的已有库复制到新库；保留源库，目标已有表时拒绝覆盖
 .\.venv\Scripts\python.exe scripts\migrate_database.py --source 源数据库名称
 ```
 
-示例初始化和数据库复制会自动运行增量升级。种子 SQL 为 `database/locallife.sql`，新库不再建立订单和库存表。`--reset` 允许重建种子表，使用前自行备份；数据库复制期间应停写，异常中断后需人工确认目标状态，复制不包含 Redis 状态。
+示例初始化和数据库复制会自动运行增量升级。种子 SQL 为 `database/locallife.sql`，新库不再建立订单和库存表。`--reset` 允许重建种子表，清除旧 Agent 会话，使旧登录令牌失效，并阻止重建前开始的轮次提交到复用的账号 ID，使用前自行备份。数据库复制期间应停写，异常中断后需人工确认目标状态，复制不包含 Redis 状态。
 
 ```powershell
 # 首次需要重建 GEO 与社交索引
@@ -198,11 +198,15 @@ uv run pytest tests -q
 
 先跑通只读工作流，不增加交易执行节点。
 
-第 6 步已接入认证的 `POST /api/agent/turn`。从登录 Token 确定用户身份，以单 worker 运行的内存会话按用户隔离。两轮可只更新变化的条件，可选八节点流水线或 Supervisor 与四专家。结构化入口可独立运行，文本入口使用已配置的模型提取条件。
+第 6 步已接入认证的 `POST /api/agent/turn`。服务端从登录 Token 确定用户，两轮可只更新变化的条件，可选八节点流水线或 Supervisor 与四专家。结构化入口可独立运行，文本入口使用已配置的模型提取条件。
 
-第 6 步真实验收使用 Uvicorn TCP HTTP、隔离 MySQL 和 Redis。两个临时账号拿到轮次 1／2／1，第二轮只修改预算并保留账单等条件，两轮均取得可追溯推荐和费用情景。外部模型文本请求 HTTP 200，成功提取人数。会话持久化、重启恢复和长期记忆仍待交付。[本机第 6 步指南](reports/agent-tutorial/step-06-http-session.md) · [本机冒烟记录](reports/agent-tutorial/step-06-live-results.json)
+第 6 步真实验收使用 Uvicorn TCP HTTP、隔离 MySQL 和 Redis。两个临时账号拿到轮次 1／2／1，第二轮只修改预算并保留账单等条件，两轮均取得可追溯推荐和费用情景。当时的外部模型文本请求 HTTP 200，成功提取人数。[本机第 6 步指南](reports/agent-tutorial/step-06-http-session.md) · [本机冒烟记录](reports/agent-tutorial/step-06-live-results.json)
 
 第 7 步已接入工具级授权和每轮追踪。服务端统一允许六个只读决策工具，两张图均在业务调用前检查策略。已认证且输入有效的轮次由服务端生成 `X-Trace-Id`，轮次日志包含执行路径、状态、耗时、工具名及错误码。验收分别跑了流水线与 Supervisor，两组各得到轮次 1／2／1，六轮响应追踪头和日志逐一对应。入口 401／422 与轮内 502／503／504／500 的语义分别通过真实 HTTP 或定向测试核对。[本机第 7 步指南](reports/agent-tutorial/step-07-tool-auth-trace.md) · [本机冒烟记录](reports/agent-tutorial/step-07-live-results.json)
+
+第 9 步将会话状态、已接受轮次的完整决策和来源快照原子写入 MySQL。命名范围是账号与 `session_id`，两种编排共用存储。首次启动新版前，对已有库执行 `scripts/upgrade_database.py`。会话空闲一小时过期，每段会话最多 20 轮，`reset: true` 重置条件并从第 1 轮开始。异常中断后客户端可用原输入重试，执行从上一个完整轮次开始。
+
+客户端可选用 `Idempotency-Key` 请求头，长度 1–128 个可打印 ASCII 字符且不含空格。首次请求省略 `session_id` 也可重试，重试应同时保留原请求体和键。相同账号、会话和键会回放已提交数据，避免重复调用工具。相同键对应不同输入，或同一会话正在执行另一轮，均返回 HTTP 409。无请求头的现有客户端继续使用原请求和响应格式。重置前的带键响应可回放直到该会话过期，回放不会修改当前条件或轮次。[本机第 9 步带敲教程](reports/agent-tutorial/step-09-session-recovery.md)
 
 ### 目标架构：Supervisor + 专家 Agent
 
@@ -247,11 +251,12 @@ uv run pytest tests -q
 | safety | 10 个防御性契约 × 两种编排。覆盖鉴权、会话隔离、工具允许列表、优惠归属、未核验笔记和脱敏。20/20 |
 | topology | 对比两种编排的相同输入、输出、工具调用和专家委派。四场景含五组配对轮次。4/4 |
 | live | 结构化预算场景经 FastAPI ASGI 请求，使用真实本机 MySQL 和 Redis，临时库与 Redis 命名空间独立。2/2 |
+| recovery | 通过 Uvicorn TCP HTTP、MySQL 和 Windows Redis 验证两种编排的来源快照、进程重启与强杀、整轮重跑、账号隔离、跨实例冲突和幂等回放。16/16，通过的回放新增工具调用为 0。[恢复评测记录](reports/agent-eval/recovery.json) |
 | memory | 待第 12 步实现。计划覆盖记忆开关、冷启动、跨会话召回及删除。 |
 
-运行 `uv run --locked python scripts/run_agent_eval.py --suite golden`，套件参数也接受 `safety`、`topology`、`live`。默认结果使用带 UTC 时间戳的 JSON。当前快照包括 [golden](reports/agent-eval/golden.json)、[safety](reports/agent-eval/safety.json)、[topology](reports/agent-eval/topology.json) 和 [live](reports/agent-eval/live.json)。[本机第 8 步指南](reports/agent-tutorial/step-08-agent-eval.md)
+运行 `uv run --locked python scripts/run_agent_eval.py --suite recovery` 可复验第 9 步，也可选择 `golden`、`safety`、`topology`、`live`。默认结果使用带 UTC 时间戳的 JSON。第 8 步基线见 [golden](reports/agent-eval/golden.json)、[safety](reports/agent-eval/safety.json)、[topology](reports/agent-eval/topology.json) 和 [live](reports/agent-eval/live.json)。[本机第 8 步带敲教程](reports/agent-tutorial/step-08-agent-eval.md)
 
-GitHub Actions 分别执行 golden 和 safety，逐例断言全部通过才以零退出，并上传两份报告。拓扑和真实存储套件按需运行。报告记录通过数、P50/P95、业务工具调用数、适用的引用和金额检查数及拓扑委派数。结构化评测的外部模型 token 和成本为零，外部模型表现、用量与成本未测。业务回归独立记录在 `reports/acceptance-results.json`。
+GitHub Actions 分别执行 golden 和 safety，逐例断言全部通过才以零退出，并上传两份报告。拓扑和真实存储套件按需运行。报告记录通过数、P50/P95、业务工具调用数、适用的引用和金额检查数及拓扑委派数。结构化评测的外部模型 token 和成本为零。第 9 步补跑一轮隔离真实模型文本冒烟，HTTP 200，提取人数为 2，进入追问，耗时约 5.24 秒，输入 277、输出 116 token。重发原请求回放同一结果，新增模型调用为零。实际费用与模型整体表现待测。[真实模型冒烟记录](reports/agent-tutorial/step-09-model-smoke.json)
 
 预算匹配随本轮条件重新计算。`decision.candidates` 保留本页入围商铺及 `budget_match` 的状态、原因、金额（分）和 `avgPrice` 出处。已知超预算的商铺从 `suggestions` 移除，缺价商铺作为待确认备选排在已知符合预算的商铺之后。登记人均价仅供预算参考，费用情景仍依据明确提供的消费额、优惠资料和适用假设计算。
 
@@ -264,7 +269,8 @@ GitHub Actions 分别执行 golden 和 safety，逐例断言全部通过才以�
 - [x] 实现并验收工具级授权及每轮安全追踪（第 7 步）。
 - [ ] 完善部署环境密钥保护和外部追踪配置。
 - [x] 库级多轮条件调整、按用户隔离、内存会话 TTL/LRU 与串行化。
-- [ ] 会话状态持久化、中断恢复、有限重试与失败降级。
+- [x] MySQL 会话持久化、整轮重跑、请求回放和同会话并发冲突检测（第 9 步）。
+- [ ] 评估节点级检查点及在轮次预算内自动重试的收益。
 - [ ] 结构化输出推荐理由、约束匹配和来源，明确示例、缺失、过期和未核验信息。
 - [x] 建立第 8 步结构化 Agent 评测基线及 golden/safety 回归门禁，对比单 Agent 与确定性 Supervisor。
 - [ ] 补充模型规划器、真实模型和记忆开关评测，记录模型 token 与费用。
@@ -273,16 +279,16 @@ GitHub Actions 分别执行 golden 和 safety，逐例断言全部通过才以�
 
 ### 第 8–13 步交付顺序
 
-第 6、7 步验收后的模块复盘决定保留「评测 → 持久化恢复 → 前端」顺序。第 8 步已完成离线与本机真实存储评测。真实模型冒烟待验收期间暴露的密钥轮换后再跑。脱敏回归使用虚拟值检查日志、追踪和错误输出。第 9 步再把中断恢复场景加入同一评测入口。
+第 6、7 步验收后的模块复盘决定保留「评测 → 持久化恢复 → 前端」顺序。第 8 步已完成离线与本机真实存储评测，脱敏回归使用虚拟值检查日志、追踪和错误输出。第 9 步增加中断恢复场景，并按用户授权用现有配置补跑真实模型文本冒烟。
 
-第 9–13 步为计划，每步由助手实施、验收并提供指南。
+第 10–13 步按顺序实施、验收并提供指南。
 
 每完成并验收一个独立交付的大模块，由 Astra 与 Opus 商议一次后续安排。同一模块内的实现、修订和例行回归合并到这次评审。Sol 负责阅读相关代码、指南和验收记录，给双方提供同一份事实简报，列明目标、实现与证据出处、未测项和待决问题。Opus 专注于独立判断，可以提出替代路线、质疑验收门槛，也可以请 Sol 补查具体事实。Astra 在 README 记录商议结论、采用或保留异议的理由，以及对下一个模块的影响。
 
 | 步骤 | 交付与验收 |
 | --- | --- |
 | 8 评测基线 | 已完成。预算从 100 元降至 50 元时，60 元店退出推荐，120 元店两轮均超预算，缺价店两轮均保留为待确认；两种编排通过。golden/safety 纳入 CI。 |
-| 9 持久化与恢复 | MySQL 保存会话和节点检查点，验证新库与已有库迁移、重启续接、同轮幂等及节点中断恢复。仅对可重试的幂等操作在整轮预算内最多重试两次。 |
+| 9 持久化与恢复 | 已完成第 8 步复盘决定的轮次级持久化。MySQL 按用户保存已提交轮次、条件和结果快照。节点级检查点继续列为待评估项，扩大恢复粒度取决于整轮重跑的实测代价。 |
 | 10 最小前端 | 登录后完成需求、追问、推荐、查看口碑出处与优惠假设、修改条件的浏览器验收；展示缺失和过期资料。 |
 | 11 模型规划器对照 | 用相同输入、工具权限和预算比较模型规划器与确定性 Supervisor。默认保留确定性路径，切换须有质量和成本证据。 |
 | 12 三层长期记忆 | 实现显式偏好、情节摘要、语义召回；固定规划器比较记忆开关，验证隔离、TTL 和删除后不再召回。 |

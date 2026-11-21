@@ -6,6 +6,7 @@ from pathlib import Path
 
 import redis
 
+from app.agent.mysql_session import MySQLSessionStore
 from app.cache import ShopCache
 from app.config import settings
 from app.database import Database
@@ -20,6 +21,9 @@ log = logging.getLogger(__name__)
 class Service:
     def __init__(self):
         self.db = Database()
+        self.agent_sessions = MySQLSessionStore(
+            Database(pool_timeout=0, hide_parameters=True), lock_probe=self.db,
+        )
         self.redis = redis.Redis(host=settings.redis_host, port=settings.redis_port,
                                  password=settings.redis_password, db=settings.redis_database,
                                  decode_responses=True, socket_connect_timeout=5, socket_timeout=5)
@@ -40,20 +44,29 @@ class Service:
         self.worker = threading.Thread(target=self._maintain, name='locallife-projections', daemon=True)
         self.worker.start()
 
+    def auth_epoch(self) -> int | None:
+        row = self.db.one("SELECT epoch, resetting FROM tb_agent_storage WHERE id=1")
+        return None if row["resetting"] else row["epoch"]
+
     def close(self):
         self.stopped.set()
         if self.worker:
             self.worker.join(timeout=20)
         self.cache.close()
         self.redis.close()
+        self.agent_sessions.db.engine.dispose()
         self.db.engine.dispose()
 
     def _maintain(self):
+        next_session_prune = time.monotonic() + 60
         while not self.stopped.is_set():
             try:
                 self.projections.flush()
                 if self.stopped.is_set():
                     return
+                if time.monotonic() >= next_session_prune:
+                    next_session_prune = time.monotonic() + 60
+                    self.agent_sessions.prune_expired()
                 self.stopped.wait(1)
             except Exception:
                 log.exception('LocalLife background work will retry')

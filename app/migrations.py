@@ -25,6 +25,36 @@ DDL = [
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""",
 ]
 
+AGENT_VERSION = "20261121-agent-turn-storage"
+AGENT_STORAGE_DDL = """CREATE TABLE IF NOT EXISTS tb_agent_storage (
+    id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+    epoch BIGINT UNSIGNED NOT NULL,
+    resetting BOOLEAN NOT NULL
+) ENGINE=InnoDB"""
+AGENT_STORAGE_ROW = "INSERT IGNORE INTO tb_agent_storage (id, epoch, resetting) VALUES (1, 0, 0)"
+AGENT_DDL = [
+    AGENT_STORAGE_DDL,
+    """CREATE TABLE IF NOT EXISTS tb_agent_session (
+        user_id BIGINT UNSIGNED NOT NULL,
+        session_id VARBINARY(256) NOT NULL,
+        revision BIGINT UNSIGNED NOT NULL,
+        state_json LONGTEXT NOT NULL,
+        expires_at DATETIME(6) NOT NULL,
+        PRIMARY KEY (user_id, session_id),
+        KEY ix_agent_session_expiry (expires_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""",
+    """CREATE TABLE IF NOT EXISTS tb_agent_turn (
+        user_id BIGINT UNSIGNED NOT NULL,
+        session_id VARBINARY(256) NOT NULL,
+        revision BIGINT UNSIGNED NOT NULL,
+        key_digest CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+        input_fingerprint CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+        result_json LONGTEXT NOT NULL,
+        PRIMARY KEY (user_id, session_id, revision),
+        UNIQUE KEY uq_agent_turn_key (user_id, session_id, key_digest)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""",
+]
+
 UNIQUE_INDEXES = [
     ("tb_user", "uq_user_phone", "phone"),
     ("tb_follow", "uq_follow_pair", "user_id, follow_user_id"),
@@ -80,14 +110,34 @@ def upgrade(db, redis):
                                "WHERE v.begin_time IS NULL AND v.end_time IS NULL", connection=conn)
                 db.execute("INSERT INTO tb_schema_version(version) VALUES (:version)", {"version": decision_version}, conn)
             conn.commit()
+            for statement in AGENT_DDL:
+                db.execute(statement, connection=conn)
+            db.execute(AGENT_STORAGE_ROW, connection=conn)
+            # CREATE TABLE LIKE (used by the database copy script) omits foreign keys.
+            foreign_key = db.one(
+                "SELECT CONSTRAINT_NAME FROM information_schema.referential_constraints "
+                "WHERE constraint_schema=DATABASE() AND table_name='tb_agent_turn' "
+                "AND constraint_name='fk_agent_turn_session'", connection=conn,
+            )
+            if not foreign_key:
+                db.execute(
+                    "ALTER TABLE tb_agent_turn ADD CONSTRAINT fk_agent_turn_session "
+                    "FOREIGN KEY (user_id, session_id) REFERENCES tb_agent_session (user_id, session_id) "
+                    "ON DELETE CASCADE", connection=conn,
+                )
+            db.execute("INSERT IGNORE INTO tb_schema_version(version) VALUES (:version)",
+                       {"version": AGENT_VERSION}, conn)
+            conn.commit()
         finally:
             conn.execute(text("SELECT RELEASE_LOCK('locallife-schema')"))
 
 
 def require_schema(db):
     try:
-        row = db.one("SELECT version FROM tb_schema_version WHERE version='20261115-decision-support'")
+        row = db.one("SELECT COUNT(*) AS n FROM tb_schema_version "
+                     "WHERE version IN ('20261115-decision-support', :agent)",
+                     {"agent": AGENT_VERSION})
     except Exception as error:
         raise RuntimeError("请先运行 .venv\\Scripts\\python.exe scripts\\upgrade_database.py") from error
-    if not row:
+    if row["n"] != 2:
         raise RuntimeError("业务数据库迁移尚未完成，请运行 scripts/upgrade_database.py")
