@@ -32,6 +32,11 @@ class ShopDiscoveryExpert:
         limitations = [*category.get("limitations", []), *discovery.get("limitations", [])]
         errors = [*category.get("errors", []), *discovery.get("errors", [])]
         state.update(discovery)
+        if discovery.get("status") == "needs_input":
+            return TaskResult(task_id=task.task_id, role=self.role, status="needs_input",
+                              data={"matched_type": state.get("matched_type")},
+                              missing=discovery.get("missing", []), question=discovery.get("question"),
+                              limitations=limitations, errors=errors)
         return TaskResult(task_id=task.task_id, role=self.role,
                           status="failed" if discovery.get("status") == "failed" else "ok",
                           data={key: state[key] for key in ("matched_type", "candidates") if key in state},

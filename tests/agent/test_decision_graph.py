@@ -242,6 +242,14 @@ class DecisionGraphTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(second["citations"], ["blog:23"])
         self.assertEqual(result["errors"][0]["code"], "tool_error")
 
+    async def test_evidence_auth_failure_is_fatal(self):
+        self.overrides[EVIDENCE_PATH] = lambda _: httpx2.Response(401)
+        result = await self.run_graph()
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["errors"][0]["code"], "auth_error")
+        self.assertEqual(result["suggestions"], [])
+        self.assertEqual(self.paths, [TYPE_PATH, NEARBY_PATH, EVIDENCE_PATH])
+
     async def test_budget_exhaustion_returns_completed_steps(self):
         result = await self.run_graph(budget=RunBudget(max_tool_calls=1))
         self.assertEqual(result["status"], "failed")

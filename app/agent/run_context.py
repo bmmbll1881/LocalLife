@@ -31,6 +31,16 @@ class RunLimitExceeded(Exception):
         self.message = message
 
 
+class ToolAuthorizationError(RuntimeError):
+    """业务接口拒绝了当前身份或权限，403 会终止整轮决策。"""
+
+    code = "auth_error"
+
+    def __init__(self, message="业务接口拒绝了当前身份或权限。"):
+        super().__init__(message)
+        self.message = message
+
+
 class AgentContext:
     def __init__(
         self, client, *, budget=None, clock=time.monotonic,
@@ -88,6 +98,12 @@ class AgentContext:
                     self._tool_calls += 1
                     result = await tool.ainvoke(arguments)
                     self.check_time()
+                    error = result.get("error") if isinstance(result, dict) else None
+                    if isinstance(error, dict) and not result.get("success") and (
+                        error.get("status_code") in (401, 403)
+                        or error.get("code") in ("authentication", "forbidden")
+                    ):
+                        raise ToolAuthorizationError()
                     return result
         except TimeoutError as error:
             if not deadline.expired():

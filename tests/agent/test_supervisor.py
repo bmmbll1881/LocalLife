@@ -12,6 +12,11 @@ from app.agent.experts import default_experts
 from app.agent.business_client import BusinessAPIClient
 from test_decision_tools import route
 
+TYPE_PATH = "/api/shop-type/list"
+EVIDENCE_PATH = "/api/shop/1/evidence"
+VOUCHER_PATH = "/api/voucher/list/1"
+EXPENSE_PATH = "/api/voucher/estimate"
+
 
 class FakeClient:
     async def list_shop_types(self):
@@ -56,6 +61,80 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
     def test_handoff_budget_must_be_positive(self):
         with self.assertRaises(ValueError):
             RunBudget(max_handoffs=0)
+
+    async def test_missing_radius_returns_needs_input(self):
+        request = DecisionRequest(people=2, preference_text="火锅",
+                                  longitude=120.0, latitude=30.0)
+        result = await run_supervisor(FakeClient(), request)
+        self.assertEqual(result["status"], "needs_input")
+        self.assertIn("多少米", result["question"])
+        self.assertEqual(result["matched_type"]["name"], "火锅")
+        self.assertEqual(result["tool_calls"], 1)
+        self.assertEqual(result["steps"], ["supervisor", "shop_discovery"])
+
+    async def test_category_ambiguity_returns_needs_input(self):
+        class AmbiguousClient(FakeClient):
+            async def list_shop_types(self):
+                return {"items": [
+                    {"type_id": 1, "name": "火锅"},
+                    {"type_id": 2, "name": "火锅店"},
+                ]}
+
+        result = await run_supervisor(
+            AmbiguousClient(), DecisionRequest(people=2, preference_text="火锅")
+        )
+        self.assertEqual(result["status"], "needs_input")
+        self.assertIsNone(result["matched_type"])
+        self.assertIn("候选有", result["question"])
+        self.assertEqual(result["steps"], ["supervisor", "shop_discovery"])
+
+    async def test_evidence_503_still_degrades(self):
+        def respond(request):
+            if request.url.path == EVIDENCE_PATH:
+                return httpx2.Response(503)
+            return route(request)
+
+        async with httpx2.AsyncClient(
+            base_url="https://example.invalid",
+            transport=httpx2.MockTransport(respond),
+        ) as http:
+            result = await run_supervisor(
+                BusinessAPIClient(http, token="test-token"), self.http_request()
+            )
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["errors"][0]["code"], "tool_error")
+        suggestion, = result["suggestions"]
+        self.assertEqual(suggestion["citations"], [])
+        self.assertIn("本轮无证据可引用。", suggestion["limitations"])
+
+    async def test_authorization_failures_are_fatal(self):
+        cases = [
+            (TYPE_PATH, 401, "shop_discovery"),
+            (EVIDENCE_PATH, 403, "evidence"),
+            (VOUCHER_PATH, 403, "voucher"),
+            (EXPENSE_PATH, 403, "voucher"),
+        ]
+        for path, status, scope in cases:
+            def respond(request, target=path, code=status):
+                if request.url.path == target:
+                    return httpx2.Response(code)
+                return route(request)
+
+            async with httpx2.AsyncClient(
+                base_url="https://example.invalid",
+                transport=httpx2.MockTransport(respond),
+            ) as http:
+                result = await run_supervisor(
+                    BusinessAPIClient(http, token="test-token"), self.http_request(),
+                    bill_amount_fen=10000 if path == EXPENSE_PATH else None,
+                )
+            with self.subTest(path=path):
+                self.assertEqual(result["status"], "failed")
+                self.assertEqual(result["errors"][0]["code"], "auth_error")
+                self.assertEqual(result["errors"][0]["scope"], scope)
+                self.assertEqual(result["suggestions"], [])
+            if scope != "shop_discovery":
+                self.assertTrue(result["candidates"])
 
     async def test_http_behavior_matches_decision_and_payloads_are_isolated(self):
         payload_keys = []

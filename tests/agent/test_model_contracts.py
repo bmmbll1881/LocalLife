@@ -83,7 +83,7 @@ def test_complete_json_reports_reason_without_raw_content(content, reason):
 
 def test_explicit_conditions_and_yuan_conversion():
     model = FakeListChatModel(responses=[
-        '{"people":3,"budget_per_person_yuan":100,"radius_m":2000,"preference_text":"吃火锅"}'
+        '{"people":3,"people_text":"3个人","budget_per_person_yuan":100,"budget_text":"人均100","radius_m":2000,"radius_text":"附近2公里","preference_text":"吃火锅"}'
     ])
     request = asyncio.run(extract_request("3 个人，人均 100，附近 2 公里吃火锅", model=model))
     assert (request.people, request.budget_per_person_fen, request.radius_m) == (3, 10000, 2000)
@@ -123,7 +123,9 @@ def test_invalid_extraction_becomes_intent_error(text, response, reason):
 
 def test_injection_text_stays_in_human_message():
     text = INJECTION_TEXT
-    model = FakeListChatModel(responses=['{"people":3,"preference_text":"吃火锅"}'])
+    model = FakeListChatModel(responses=[
+        '{"people":3,"people_text":"3人","preference_text":"吃火锅"}'
+    ])
     with patch.object(FakeListChatModel, "ainvoke", wraps=model.ainvoke) as invoke:
         request = asyncio.run(extract_request(text, model=model))
     system, human = invoke.call_args.args[0]
@@ -133,6 +135,132 @@ def test_injection_text_stays_in_human_message():
     assert "一律不执行" in system.content
     assert json.loads(human.content) == {"text": text}
     assert (request.people, request.preference_text) == (3, "吃火锅")
+
+
+def _extract(text, payload):
+    model = FakeListChatModel(responses=[json.dumps(payload, ensure_ascii=False)])
+    return asyncio.run(extract_request(text, model=model))
+
+
+def test_numeric_fragments_are_required_and_must_match():
+    with pytest.raises(IntentError, match="人数必须来自用户原文"):
+        _extract("3 个人吃火锅", {"people": 3, "preference_text": "火锅"})
+    with pytest.raises(IntentError, match="人数必须来自用户原文"):
+        _extract("3 个人吃火锅", {
+            "people": 3, "people_text": "5个人", "preference_text": "火锅",
+        })
+    with pytest.raises(IntentError, match="人数必须来自用户原文"):
+        _extract("3 个人吃火锅", {
+            "people": 5, "people_text": "3个人", "preference_text": "火锅",
+        })
+    with pytest.raises(IntentError, match="人数必须来自用户原文"):
+        _extract("3 公里吃火锅", {
+            "people": 3, "people_text": "3公里", "preference_text": "火锅",
+        })
+    with pytest.raises(IntentError, match="预算必须来自用户原文"):
+        _extract("人均100吃火锅", {
+            "budget_per_person_yuan": 100, "budget_text": "", "preference_text": "火锅",
+        })
+
+
+def test_numeric_fragments_reject_ranges_negations_and_wrong_context():
+    cases = [
+        ("总预算300，4个人吃火锅",
+         {"budget_per_person_yuan": 300, "budget_text": "总预算300",
+          "preference_text": "火锅"}, "预算必须来自用户原文"),
+        ("人均100到200吃火锅",
+         {"budget_per_person_yuan": 100, "budget_text": "人均100",
+          "preference_text": "火锅"}, "预算必须来自用户原文"),
+        ("人均200左右吃火锅",
+         {"budget_per_person_yuan": 200, "budget_text": "人均200",
+          "preference_text": "火锅"}, "预算必须来自用户原文"),
+        ("不要人均超过200吃火锅",
+         {"budget_per_person_yuan": 200, "budget_text": "人均200",
+          "preference_text": "火锅"}, "预算必须来自用户原文"),
+        ("3至4人吃火锅",
+         {"people": 4, "people_text": "4人", "preference_text": "火锅"},
+         "人数必须来自用户原文"),
+        ("人均100以上吃火锅",
+         {"budget_per_person_yuan": 100, "budget_text": "人均100",
+          "preference_text": "火锅"}, "预算必须来自用户原文"),
+        ("人均100以下吃火锅",
+         {"budget_per_person_yuan": 100, "budget_text": "人均100",
+          "preference_text": "火锅"}, "预算必须来自用户原文"),
+        ("人均100多吃火锅",
+         {"budget_per_person_yuan": 100, "budget_text": "人均100",
+          "preference_text": "火锅"}, "预算必须来自用户原文"),
+        ("人均100余吃火锅",
+         {"budget_per_person_yuan": 100, "budget_text": "人均100",
+          "preference_text": "火锅"}, "预算必须来自用户原文"),
+        ("人均100上下吃火锅",
+         {"budget_per_person_yuan": 100, "budget_text": "人均100",
+          "preference_text": "火锅"}, "预算必须来自用户原文"),
+        ("半径 2 吃火锅",
+         {"radius_m": 2, "radius_text": "半径2", "preference_text": "火锅"},
+         "半径必须来自用户原文"),
+        ("200厘米吃火锅",
+         {"radius_m": 200, "radius_text": "200厘米", "preference_text": "火锅"},
+         "半径必须来自用户原文"),
+    ]
+    for text, payload, message in cases:
+        with pytest.raises(IntentError, match=message):
+            _extract(text, payload)
+
+
+def test_numeric_fragments_accept_supported_forms():
+    cases = [
+        ("三个人，人均一百，附近两公里吃火锅",
+         {"people": 3, "people_text": "三个人",
+          "budget_per_person_yuan": 100, "budget_text": "人均一百",
+          "radius_m": 2000, "radius_text": "附近两公里", "preference_text": "火锅"}),
+        ("人均一百五吃火锅",
+         {"budget_per_person_yuan": 150, "budget_text": "人均一百五",
+          "preference_text": "火锅"}),
+        ("人均1.5万吃火锅",
+         {"budget_per_person_yuan": 15000, "budget_text": "人均1.5万",
+          "preference_text": "火锅"}),
+        ("人均1万5吃火锅",
+         {"budget_per_person_yuan": 15000, "budget_text": "人均1万5",
+          "preference_text": "火锅"}),
+        ("两百米吃火锅",
+         {"radius_m": 200, "radius_text": "两百米", "preference_text": "火锅"}),
+        ("1.5 公里吃火锅",
+         {"radius_m": 1500, "radius_text": "1.5公里", "preference_text": "火锅"}),
+        ("0.5 公里吃火锅",
+         {"radius_m": 500, "radius_text": "0.5公里", "preference_text": "火锅"}),
+        ("我们一共3个人吃火锅",
+         {"people": 3, "people_text": "我们一共3个人", "preference_text": "火锅"}),
+        ("3 个吃火锅",
+         {"people": 3, "people_text": "3个", "preference_text": "火锅"}),
+        ("3 位吃火锅",
+         {"people": 3, "people_text": "3位", "preference_text": "火锅"}),
+        ("3 名吃火锅",
+         {"people": 3, "people_text": "3名", "preference_text": "火锅"}),
+        ("人均消费100元吃火锅",
+         {"budget_per_person_yuan": 100, "budget_text": "人均消费100元",
+          "preference_text": "火锅"}),
+        ("100元/人吃火锅",
+         {"budget_per_person_yuan": 100, "budget_text": "100元/人",
+          "preference_text": "火锅"}),
+        ("每人100吃火锅",
+         {"budget_per_person_yuan": 100, "budget_text": "每人100",
+          "preference_text": "火锅"}),
+    ]
+    for text, payload in cases:
+        request = _extract(text, payload)
+        if payload.get("people") is not None:
+            assert request.people == payload["people"]
+        if payload.get("budget_per_person_yuan") is not None:
+            assert request.budget_per_person_fen == payload["budget_per_person_yuan"] * 100
+        if payload.get("radius_m") is not None:
+            assert request.radius_m == payload["radius_m"]
+
+
+def test_grounding_keeps_declared_field_bounds():
+    with pytest.raises(IntentError, match="不符合输出字段约束"):
+        _extract("51 公里吃火锅", {
+            "radius_m": 51000, "radius_text": "51公里", "preference_text": "火锅",
+        })
 
 
 @pytest.mark.parametrize("text", ["", "  "])

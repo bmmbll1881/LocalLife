@@ -4,7 +4,12 @@ import asyncio
 import unittest
 
 from app.agent.business_client import BusinessAPIError
-from app.agent.run_context import AgentContext, RunBudget, RunLimitExceeded
+from app.agent.run_context import (
+    AgentContext,
+    RunBudget,
+    RunLimitExceeded,
+    ToolAuthorizationError,
+)
 
 
 class FakeClient:
@@ -64,6 +69,18 @@ class RunContextTests(unittest.IsolatedAsyncioTestCase):
             "error": {"code": "http_status", "status_code": 503},
         })
         self.assertEqual(context.tool_calls, 1)
+
+    async def test_authorization_errors_are_raised(self):
+        for code, status in (("authentication", 401), ("forbidden", 403)):
+            class DeniedClient(FakeClient):
+                async def list_shop_types(self):
+                    raise BusinessAPIError(code, "拒绝", status_code=status)
+
+            context = AgentContext(DeniedClient())
+            with self.subTest(status=status):
+                with self.assertRaises(ToolAuthorizationError):
+                    await context.call_tool("list_shop_types")
+                self.assertEqual(context.tool_calls, 1)
 
     async def test_concurrency_is_limited_to_three(self):
         release = asyncio.Event()

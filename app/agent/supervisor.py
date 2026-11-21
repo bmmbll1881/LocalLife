@@ -11,7 +11,7 @@ from app.agent.business_client import BusinessAPIClient
 from app.agent.category_mapper import SemanticCategoryMapper
 from app.agent.experts import ExpertAgent, default_experts
 from app.agent.graph import initial_state
-from app.agent.run_context import AgentContext, RunBudget, RunLimitExceeded
+from app.agent.run_context import AgentContext, RunBudget, RunLimitExceeded, ToolAuthorizationError
 from app.agent.schemas import DecisionRequest
 from app.agent.state import DecisionState
 from app.agent.tasks import AgentRole, TaskRequest, TaskResult
@@ -38,6 +38,11 @@ class Supervisor:
                 work["errors"].append({
                     "code": error.code, "scope": role.value, "message": error.message,
                 })
+                return self._terminal(work, context)
+            except ToolAuthorizationError as error:
+                work["status"] = "failed"
+                work["errors"].append({"code": error.code, "scope": role.value, "message": error.message})
+                work["suggestions"] = []
                 return self._terminal(work, context)
             work = self._merge(work, result)
             if result.status == "needs_input":
@@ -79,6 +84,8 @@ class Supervisor:
             async with asyncio.timeout(context.check_time()):
                 result = await self.experts[role].handle(task, context)
         except RunLimitExceeded:
+            raise
+        except ToolAuthorizationError:
             raise
         except TimeoutError:
             context.check_time()

@@ -3,7 +3,7 @@
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Overwrite
 
-from app.agent.run_context import AgentContext, RunLimitExceeded
+from app.agent.run_context import AgentContext, RunLimitExceeded, ToolAuthorizationError
 from app.agent.state import DecisionState
 
 
@@ -23,6 +23,10 @@ def bind_node(node, context: AgentContext, *, overwrite_limitations: bool = Fals
                 }],
                 "tool_calls": context.tool_calls,
             }
+        except ToolAuthorizationError as error:
+            return {"status": "failed", "errors": [{
+                "code": error.code, "scope": name or node.__name__, "message": error.message,
+            }], "tool_calls": context.tool_calls}
         if overwrite_limitations:
             update["limitations"] = Overwrite(update["limitations"])
         return update | {
