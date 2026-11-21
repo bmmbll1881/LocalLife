@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>按预算找店 · LocalLife</title>
+  <meta property="og:title" content="按预算找店 · LocalLife">
+  <meta property="og:description" content="调整人数和预算，查看商铺建议与探店笔记出处。">
+  <meta property="og:image" content="/imgs/icons/default-icon.png">
+  <link rel="stylesheet" href="./css/app.css">
+  <link rel="stylesheet" href="./css/decision.css">
+</head>
+<body>
+<div id="decision" class="shell decision" v-cloak>
+  <header class="appbar"><a class="brand-mark" href="/index.html">LocalLife</a></header>
+  <main class="shell-main">
+    <h1>按预算找店</h1>
+    <p v-if="!ready && !error" role="status">正在确认登录状态…</p>
+    <p v-if="error" class="notice notice-danger" role="alert">{{ error }}</p>
+    <button v-if="!ready && error" class="btn btn-secondary" @click="initialize">重试连接</button>
+    <div v-if="ready" class="decision-layout">
+      <form class="decision-panel decision-form" @submit.prevent="submit">
+        <fieldset :disabled="busy || !!pending || exhausted">
+          <legend>本轮条件</legend>
+          <label>想找的店铺类型 <input v-model.trim="form.preference" maxlength="1000" placeholder="例如 美食"></label>
+          <label>用餐人数 <input v-model="form.people" type="number" min="1" max="1000" step="1"></label>
+          <label>人均预算（元） <input v-model="form.budget" inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?"></label>
+          <details>
+            <summary>位置与消费情景</summary>
+            <label>经度 <input v-model="form.longitude" type="number" min="-180" max="180" step="any"></label>
+            <label>纬度 <input v-model="form.latitude" type="number" min="-85.05112878" max="85.05112878" step="any"></label>
+            <label>搜索半径（米） <input v-model="form.radius" type="number" min="1" max="50000" step="1"></label>
+            <label>预计整桌消费（元） <input v-model="form.bill" inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?"></label>
+            <label class="decision-check"><input v-model="form.confirmed" type="checkbox"> 按符合优惠规则的情景估算</label>
+          </details>
+          <p v-if="result" class="muted">留空会沿用已有条件。如需清空条件，请开始新会话。</p>
+          <button class="btn btn-primary" type="submit">{{ result ? '提交调整' : '查看建议' }}</button>
+        </fieldset>
+        <p v-if="busy" role="status">正在处理本轮条件…</p>
+        <button v-if="pending && !busy" class="btn btn-primary" type="button" @click="send">重试本轮</button>
+        <button v-if="result || pending" class="btn btn-secondary" type="button" :disabled="busy" @click="startNew">开始新会话</button>
+      </form>
+      <section class="decision-panel" aria-labelledby="decision-result" :aria-busy="busy ? 'true' : 'false'">
+        <h2 id="decision-result">{{ result ? '第 ' + result.turn_index + ' 轮建议' : '商铺建议' }}</h2>
+        <p v-if="!result">先填写已知条件，缺少的信息会在下一轮询问。</p>
+        <template v-else>
+          <p v-if="result.conditions.budget_per_person_fen != null">本轮人均预算 {{ yuan(result.conditions.budget_per_person_fen) }}</p>
+          <p v-if="decision.question" class="notice" role="status">{{ decision.question }}</p>
+          <p v-else-if="decision.status === 'failed'">本轮未取得完整结果，可以重新提交条件。</p>
+          <p v-else-if="!decision.suggestions.length">本轮没有可推荐的商铺，可以调整条件再试。</p>
+          <article v-for="shop in decision.suggestions" :key="shop.shop_id" class="decision-shop">
+            <h3><a :href="'/shop-detail.html?id=' + shop.shop_id">{{ shop.name }}</a></h3>
+            <p>{{ shop.address }}<span v-if="shop.distance_m != null"> · {{ Math.round(shop.distance_m) }} 米</span></p>
+            <p>{{ shop.budget_match.reason }}</p>
+            <p v-if="shop.budget_match.registered_price_per_person_fen != null">商铺登记人均价 {{ yuan(shop.budget_match.registered_price_per_person_fen) }}</p>
+            <h4>口碑出处</h4>
+            <ul v-if="shop.citations.length" class="decision-sources">
+              <li v-for="note in citations(shop)" :key="note.source_id">
+                <a :href="'/blog-detail.html?id=' + note.source_id">{{ note.title }}</a>
+                <p>{{ note.excerpt }}</p>
+                <small>用户笔记 · 未经商户核验<span v-if="note.source_updated_at"> · 更新于 {{ note.source_updated_at.slice(0, 10) }}</span></small>
+              </li>
+            </ul>
+            <p v-else>本轮无可引用的笔记。</p>
+            <template v-if="shop.expense">
+              <h4>费用情景</h4>
+              <p>金额依据本轮评估时的资料与假设。</p>
+              <p>输入消费额 {{ yuan(shop.expense.bill_amount) }}</p>
+              <p v-if="shop.expense.estimated_amount != null">情景总额 {{ yuan(shop.expense.estimated_amount) }} · 人均 {{ yuan(shop.expense.per_person_amount) }}</p>
+              <p v-if="shop.expense.message">{{ shop.expense.message }}</p>
+              <ul v-if="shop.expense.assumptions.length"><li v-for="assumption in shop.expense.assumptions" :key="assumption">{{ assumption }}</li></ul>
+            </template>
+            <ul v-if="vouchers(shop).length" class="decision-sources">
+              <li v-for="voucher in vouchers(shop)" :key="voucher.voucher_id">
+                <a :href="'/shop-detail.html?id=' + shop.shop_id">{{ voucher.title }} · 优惠出处</a>
+                <p>{{ voucherStatus(voucher.validity) }}</p>
+                <p v-if="voucher.begin_time || voucher.end_time">有效期 {{ voucher.begin_time || '起始未知' }} 至 {{ voucher.end_time || '截止未知' }}</p>
+                <p v-if="voucher.rules">{{ voucher.rules }}</p>
+              </li>
+            </ul>
+            <ul class="decision-notes"><li v-for="note in shop.limitations" :key="note">{{ note }}</li></ul>
+          </article>
+          <ul class="decision-notes"><li v-for="note in limitations" :key="note">{{ note }}</li></ul>
+          <ul v-if="decision.errors.length" class="decision-notes"><li v-for="(failure, index) in decision.errors" :key="index">{{ failure.message }}</li></ul>
+        </template>
+      </section>
+    </div>
+  </main>
+</div>
+<script src="./js/vue.js"></script>
+<script src="./js/decision.js"></script>
+</body>
+</html>

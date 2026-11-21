@@ -208,7 +208,9 @@ def test_session_turn_limit_and_reset(client, monkeypatch):
     monkeypatch.setattr(main.app.state.agent_sessions, "max_turns", 1)
     first = data(client.post(PATH, headers=ALICE, json={"conditions": {"people": 2}}))
     request = {"session_id": first["session_id"], "conditions": {"people": 4}}
-    assert_error(client.post(PATH, headers=ALICE, json=request), 409)
+    response = client.post(PATH, headers=ALICE, json=request)
+    assert_error(response, 409)
+    assert response.headers["X-LocalLife-Agent-Error"] == "max_turns_exceeded"
     reset = data(client.post(PATH, headers=ALICE, json=request | {"reset": True}))
     assert reset["turn_index"] == 1
     assert reset["conditions"]["people"] == 4

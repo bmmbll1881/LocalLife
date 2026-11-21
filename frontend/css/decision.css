@@ -1,0 +1,37 @@
+[v-cloak] { display: none; }
+.decision { max-width: 1050px; }
+.decision h1, .decision h2, .decision h3 { font-family: var(--font-display); }
+.decision h1 { margin: 0 0 var(--space-5); }
+.decision-layout { display: grid; gap: var(--space-4); align-items: start; }
+.decision-panel {
+  min-width: 0;
+  padding: var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.decision-form fieldset { min-width: 0; padding: 0; border: 0; margin: 0; }
+.decision-form legend { font-weight: 700; }
+.decision-form label { display: grid; gap: var(--space-1); margin-block: var(--space-3); }
+.decision-form input:not([type="checkbox"]) {
+  width: 100%;
+  padding: var(--space-2);
+  min-height: 44px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+.decision-form .decision-check { display: flex; align-items: center; }
+.decision-form .btn { margin-top: var(--space-3); }
+.decision summary { cursor: pointer; }
+.decision-shop { border-top: 1px solid var(--line); padding-block: var(--space-4); }
+.decision-shop a { color: var(--accent); text-decoration: underline; text-underline-offset: 0.2em; }
+.decision-sources { padding-left: var(--space-4); border-left: 3px solid var(--line-strong); list-style: none; }
+.decision-sources li + li { margin-top: var(--space-3); }
+.decision-sources p, .decision-notes { color: var(--ink-2); }
+.decision-notes { padding-left: 1.25em; font-size: var(--step--1); }
+@media (min-width: 740px) {
+  .decision-layout { grid-template-columns: minmax(235px, 1fr) minmax(0, 2fr); }
+}

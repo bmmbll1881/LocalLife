@@ -57,7 +57,11 @@ async def turn(
     except SessionLimitExceeded as error:
         limited = error.code == "max_turns_exceeded"
         errors = ("max_turns_exceeded" if limited else "session_capacity",)
-        raise HTTPException(409 if limited else 503, error.message, headers=headers) from None
+        raise HTTPException(
+            409 if limited else 503,
+            error.message,
+            headers=headers | {"X-LocalLife-Agent-Error": errors[0]},
+        ) from None
     except ModelNotConfigured:
         errors = ("model_unavailable",)
         raise HTTPException(503, "文本模式暂不可用，请使用结构化条件。", headers=headers) from None

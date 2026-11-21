@@ -51,7 +51,7 @@ def test_all_pages_have_static_open_graph_metadata():
 
 def test_basic_pages_and_their_scripts_are_served(ctx):
     for page in ('messages', 'shop-map', 'info', 'info-edit', 'other-info',
-                 'shop-detail', 'blog-detail', 'blog-edit', 'shop-list'):
+                 'shop-detail', 'blog-detail', 'blog-edit', 'shop-list', 'decision'):
         response = ctx.client.get('/' + page + '.html')
         assert response.status_code == 200, page
         assert '<html lang="zh-CN">' in response.text, page
