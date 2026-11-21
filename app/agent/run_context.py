@@ -5,9 +5,11 @@ from dataclasses import dataclass
 import time
 
 from langchain_core.tools import StructuredTool
+from pydantic import ValidationError
 
 from app.agent.category_mapper import SemanticCategoryMapper
 from app.agent.tools import build_tools
+from app.agent.trace import READ_ONLY_TOOLS, TurnTrace, safe_error
 
 
 @dataclass(frozen=True)
@@ -45,10 +47,14 @@ class AgentContext:
     def __init__(
         self, client, *, budget=None, clock=time.monotonic,
         category_mapper: SemanticCategoryMapper | None = None,
+        allowed_tools: frozenset[str] = READ_ONLY_TOOLS,
+        trace: TurnTrace | None = None,
     ):
         self.tools: dict[str, StructuredTool] = {
             tool.name: tool for tool in build_tools(client)
         }
+        self.allowed_tools = READ_ONLY_TOOLS & allowed_tools
+        self.trace = trace
         self.budget = budget or RunBudget()
         self.category_mapper = category_mapper
         self._clock = clock
@@ -84,6 +90,34 @@ class AgentContext:
         return remaining
 
     async def call_tool(self, name: str, /, **arguments) -> dict:
+        """先判断本轮策略，再把调用交给原始工具实现。"""
+        started = time.monotonic()
+        error_code = None
+        try:
+            if name not in self.allowed_tools or name not in self.tools:
+                raise RunLimitExceeded("tool_forbidden", "当前轮次未获准调用该工具。")
+            result = await self._invoke_tool(name, **arguments)
+            if not isinstance(result, dict) or result.get("success") is not True:
+                error = result.get("error") if isinstance(result, dict) else None
+                error_code = safe_error(error.get("code") if isinstance(error, dict) else None)
+            return result
+        except (RunLimitExceeded, ToolAuthorizationError) as error:
+            error_code = error.code
+            raise
+        except ValidationError:
+            error_code = "invalid_input"
+            raise
+        except asyncio.CancelledError:
+            error_code = "cancelled"
+            raise
+        except Exception:
+            error_code = "internal_error"
+            raise
+        finally:
+            if self.trace is not None:
+                self.trace.tool_finished(name, started, error_code)
+
+    async def _invoke_tool(self, name: str, /, **arguments) -> dict:
         """返回工具信封，运行上限通过 RunLimitExceeded 报告。"""
         tool = self.tools[name]
         deadline = asyncio.timeout(self.check_time())

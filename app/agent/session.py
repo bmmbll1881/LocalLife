@@ -23,6 +23,7 @@ from app.agent.llm import ModelNotConfigured
 from app.agent.run_context import RunBudget, RunLimitExceeded
 from app.agent.schemas import AgentModel, DecisionRequest
 from app.agent.supervisor import Supervisor, run_supervisor
+from app.agent.trace import READ_ONLY_TOOLS, TurnTrace
 
 
 Longitude = Annotated[float, Field(strict=True, ge=-180, le=180)]
@@ -238,6 +239,8 @@ async def run_turn(
     budget: RunBudget | None = None,
     category_mapper: SemanticCategoryMapper | None = None,
     supervisor: Supervisor | None = None,
+    allowed_tools: frozenset[str] = READ_ONLY_TOOLS,
+    trace: TurnTrace | None = None,
 ) -> TurnResult:
     """执行一轮会话。
 
@@ -298,6 +301,8 @@ async def run_turn(
                 conditions_confirmed=next_confirmed,
                 category_mapper=category_mapper,
                 supervisor=supervisor,
+                allowed_tools=allowed_tools,
+                trace=trace,
             )
         else:
             decision = await run_decision(
@@ -306,6 +311,8 @@ async def run_turn(
                 budget=graph_budget,
                 conditions_confirmed=next_confirmed,
                 category_mapper=category_mapper,
+                allowed_tools=allowed_tools,
+                trace=trace,
             )
         status = decision.get("status")
         if status not in {"needs_input", "completed", "failed"}:

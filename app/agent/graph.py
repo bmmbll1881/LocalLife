@@ -13,6 +13,7 @@ from app.agent.binding import add_pipeline
 from app.agent.run_context import AgentContext, RunBudget
 from app.agent.schemas import DecisionRequest
 from app.agent.state import DecisionState
+from app.agent.trace import READ_ONLY_TOOLS, TurnTrace
 
 
 PIPELINE = (
@@ -57,9 +58,12 @@ async def run_decision(
     budget: RunBudget | None = None,
     conditions_confirmed: bool = False,
     category_mapper: SemanticCategoryMapper | None = None,
+    allowed_tools: frozenset[str] = READ_ONLY_TOOLS,
+    trace: TurnTrace | None = None,
 ) -> dict:
     initial = initial_state(request, bill_amount_fen=bill_amount_fen,
                             conditions_confirmed=conditions_confirmed)
-    context = AgentContext(client, budget=budget, category_mapper=category_mapper)
+    context = AgentContext(client, budget=budget, category_mapper=category_mapper,
+                           allowed_tools=allowed_tools, trace=trace)
     result = await build_graph(context).ainvoke(initial)
     return result | {"limitations": list(dict.fromkeys(result["limitations"]))}

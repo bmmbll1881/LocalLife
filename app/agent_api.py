@@ -1,6 +1,7 @@
+import asyncio
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from app.agent.business_client import BusinessAPIClient
 from app.agent.intent import IntentError
@@ -8,6 +9,7 @@ from app.agent.llm import ModelNotConfigured
 from app.agent.run_context import RunLimitExceeded
 from app.agent.schemas import AgentModel
 from app.agent.session import SessionLimitExceeded, TurnInput, TurnRequest, TurnResult, run_turn
+from app.agent.trace import TRACE_HEADER, TurnTrace
 from app.security import authorization_token, required_user
 
 
@@ -20,21 +22,42 @@ class TurnResponse(AgentModel):
 
 
 @router.post("/turn", response_model=TurnResponse)
-async def turn(body: TurnInput, request: Request, user=Depends(required_user)):
+async def turn(body: TurnInput, request: Request, response: Response, user=Depends(required_user)):
+    trace = TurnTrace(body.orchestration)
+    headers = {TRACE_HEADER: trace.trace_id}
     state = request.app.state
-    turn_request = TurnRequest(user_id=user["id"], **body.model_dump())
-    client = BusinessAPIClient(state.agent_http, token=authorization_token(request))
+    status = "failed"
+    errors = ()
     try:
+        turn_request = TurnRequest(user_id=user["id"], **body.model_dump())
+        client = BusinessAPIClient(state.agent_http, token=authorization_token(request))
         result = await run_turn(
-            state.agent_sessions, client, turn_request, model=state.agent_model
+            state.agent_sessions, client, turn_request, model=state.agent_model, trace=trace,
         )
+        output = TurnResponse(data=result)
+        errors = tuple(error.get("code") for error in result.decision.get("errors", []))
+        status = result.decision["status"]
+        response.headers.update(headers)
+        return output
     except SessionLimitExceeded as error:
-        status = 409 if error.code == "max_turns_exceeded" else 503
-        raise HTTPException(status, error.message) from error
-    except ModelNotConfigured as error:
-        raise HTTPException(503, "文本模式暂不可用，请使用结构化条件。") from error
-    except IntentError as error:
-        raise HTTPException(502, "本轮需求提取失败，请重试或使用结构化条件。") from error
+        limited = error.code == "max_turns_exceeded"
+        errors = ("max_turns_exceeded" if limited else "session_capacity",)
+        raise HTTPException(409 if limited else 503, error.message, headers=headers) from None
+    except ModelNotConfigured:
+        errors = ("model_unavailable",)
+        raise HTTPException(503, "文本模式暂不可用，请使用结构化条件。", headers=headers) from None
+    except IntentError:
+        errors = ("intent_error",)
+        raise HTTPException(502, "本轮需求提取失败，请重试或使用结构化条件。", headers=headers) from None
     except RunLimitExceeded as error:
-        raise HTTPException(504, error.message) from error
-    return TurnResponse(data=result)
+        errors = (error.code,)
+        raise HTTPException(504, error.message, headers=headers) from None
+    except asyncio.CancelledError:
+        status = "cancelled"
+        errors = ("cancelled",)
+        raise
+    except Exception:
+        errors = ("internal_error",)
+        raise HTTPException(500, "服务器异常，请提供追踪编号。", headers=headers) from None
+    finally:
+        trace.finish(status, errors)

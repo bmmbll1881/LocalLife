@@ -15,6 +15,7 @@ from app.agent.run_context import AgentContext, RunBudget, RunLimitExceeded, Too
 from app.agent.schemas import DecisionRequest
 from app.agent.state import DecisionState
 from app.agent.tasks import AgentRole, TaskRequest, TaskResult
+from app.agent.trace import READ_ONLY_TOOLS, TurnTrace
 
 
 class Supervisor:
@@ -142,8 +143,11 @@ async def run_supervisor(
     conditions_confirmed: bool = False,
     category_mapper: SemanticCategoryMapper | None = None,
     supervisor: Supervisor | None = None,
+    allowed_tools: frozenset[str] = READ_ONLY_TOOLS,
+    trace: TurnTrace | None = None,
 ) -> dict:
-    context = AgentContext(client, budget=budget, category_mapper=category_mapper)
+    context = AgentContext(client, budget=budget, category_mapper=category_mapper,
+                           allowed_tools=allowed_tools, trace=trace)
     result = await build_supervisor_graph(context, supervisor).ainvoke(
         initial_state(request, bill_amount_fen=bill_amount_fen,
                       conditions_confirmed=conditions_confirmed)

@@ -17,6 +17,7 @@ from app.schemas import fail
 from app.services import BusinessError, Service
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+logging.getLogger("httpx2").setLevel(logging.WARNING)
 log = logging.getLogger(__name__)
 
 
@@ -28,7 +29,13 @@ async def lifespan(app):
         await run_in_threadpool(svc.start)
         async with AsyncExitStack() as stack:
             app.state.agent_sessions = InMemorySessionStore()
-            transport = httpx2.ASGITransport(app=app, raise_app_exceptions=False)
+            async def agent_business_app(scope, receive, send):
+                internal_scope = {**scope, "locallife.agent.internal": True}
+                await app(internal_scope, receive, send)
+
+            transport = httpx2.ASGITransport(
+                app=agent_business_app, raise_app_exceptions=False,
+            )
             app.state.agent_http = await stack.enter_async_context(
                 httpx2.AsyncClient(transport=transport, base_url="http://locallife.internal")
             )
@@ -67,7 +74,10 @@ async def validation_error(request: Request, error: RequestValidationError):
 
 @app.exception_handler(Exception)
 async def server_error(request: Request, error: Exception):
-    log.exception("请求处理失败: %s", request.url.path, exc_info=error)
+    if request.scope.get("locallife.agent.internal"):
+        log.warning("Agent 内部业务请求失败")
+    else:
+        log.exception("请求处理失败: %s", request.url.path, exc_info=error)
     return JSONResponse(fail("服务器异常，请查看后端日志"), status_code=500)
 
 

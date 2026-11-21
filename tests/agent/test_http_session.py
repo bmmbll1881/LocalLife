@@ -154,7 +154,7 @@ def test_text_model_injection(client, monkeypatch):
     (IntentError("for test"), 502),
     (TimeoutError(), 504),
 ])
-def test_entry_failure_does_not_commit_a_turn(client, monkeypatch, failure, status):
+def test_entry_failure_does_not_commit_a_turn(client, monkeypatch, caplog, failure, status):
     first = data(client.post(PATH, headers=ALICE, json={"conditions": {"people": 2}}))
     if failure is not None:
         async def fail_extraction(*args, **kwargs):
@@ -163,7 +163,15 @@ def test_entry_failure_does_not_commit_a_turn(client, monkeypatch, failure, stat
         monkeypatch.setattr(main.app.state, "agent_model", object())
         monkeypatch.setattr(session, "extract_request", fail_extraction)
     request = {"session_id": first["session_id"]}
-    assert_error(client.post(PATH, headers=ALICE, json=request | {"text": "火锅"}), status)
+    with caplog.at_level("INFO", logger="locallife.agent.turn"):
+        response = client.post(PATH, headers=ALICE, json=request | {"text": "火锅"})
+    assert_error(response, status)
+    entry = json.loads(next(record.getMessage() for record in caplog.records
+                            if record.name == "locallife.agent.turn"))
+    assert entry["trace_id"] == response.headers["X-Trace-Id"]
+    assert entry["status"] == "failed"
+    assert entry["error_codes"] == [{503: "model_unavailable", 502: "intent_error", 504: "timeout"}[status]]
+    assert "火锅" not in caplog.text + response.text
     second = data(client.post(PATH, headers=ALICE, json=request | {"bill_amount_fen": 0}))
     assert second["turn_index"] == 2
     assert second["conditions"] == first["conditions"]
@@ -252,3 +260,73 @@ def test_configured_model_initializes_without_a_network_call(svc, monkeypatch):
         assert main.app.state.agent_model.model_name == "test-model"
         result = data(client.post(PATH, headers=ALICE, json={"conditions": {"people": 2}}))
         assert result["decision"]["status"] == "needs_input"
+
+
+@pytest.mark.parametrize("orchestration", ["pipeline", "supervisor"])
+def test_http_trace_header_tools_and_isolation(client, caplog, orchestration):
+    caller_id = "caller-trace-value"
+    headers = ALICE | {"X-Trace-Id": caller_id}
+    with caplog.at_level("INFO", logger="locallife.agent.turn"):
+        first = client.post(PATH, headers=headers, json={"conditions": {"people": 2}})
+        second = client.post(PATH, headers=headers, json={
+            "session_id": data(first)["session_id"],
+            "conditions": {"preference_text": "火锅"}, "orchestration": orchestration,
+        })
+        third = client.post(PATH, headers=BOB, json={
+            "session_id": data(first)["session_id"], "conditions": {"people": 5},
+        })
+    assert data(second)["turn_index"] == 2
+    assert data(third)["turn_index"] == 1
+    assert data(third)["conditions"]["preference_text"] is None
+    records = [record.getMessage() for record in caplog.records if record.name == "locallife.agent.turn"]
+    entries = [json.loads(message) for message in records]
+    trace_ids = [item.headers["X-Trace-Id"] for item in (first, second, third)]
+    assert len(set(trace_ids)) == 3
+    assert [item["trace_id"] for item in entries] == trace_ids
+    assert all(len(value) == 32 and int(value, 16) for value in trace_ids)
+    assert entries[0]["status"] == "needs_input"
+    assert entries[0]["tools"] == []
+    assert entries[1]["orchestration"] == orchestration
+    assert "search_shops" in {tool["tool"] for tool in entries[1]["tools"]}
+    for private in ("token-a", "token-b", caller_id, "火锅", data(first)["session_id"]):
+        assert all(private not in message for message in records)
+
+
+def test_accepted_turn_error_has_safe_trace(client, monkeypatch, caplog):
+    from app import agent_api
+
+    raw_error = "fake-secret-from-upstream"
+
+    async def fail_turn(*args, **kwargs):
+        raise RuntimeError(raw_error)
+
+    monkeypatch.setattr(agent_api, "run_turn", fail_turn)
+    with caplog.at_level("INFO", logger="locallife.agent.turn"):
+        response = client.post(PATH, headers=ALICE, json={"conditions": {"people": 2}})
+    assert_error(response, 500)
+    entry = json.loads(next(r.getMessage() for r in caplog.records if r.name == "locallife.agent.turn"))
+    assert entry["trace_id"] == response.headers["X-Trace-Id"]
+    assert entry["error_codes"] == ["internal_error"]
+    assert raw_error not in caplog.text + response.text
+
+
+def test_internal_business_exception_keeps_query_out_of_logs(client, svc, monkeypatch, caplog):
+    secret = "火锅"
+
+    def fail_query(self, sql, params):
+        raise RuntimeError(params["name"])
+
+    monkeypatch.setattr(type(svc), "rows", fail_query)
+    with caplog.at_level("INFO"):
+        response = client.post(PATH, headers=ALICE, json={
+            "conditions": {"people": 2, "preference_text": secret},
+        })
+    data(response)
+    records = [record for record in caplog.records if record.name == "locallife.agent.turn"]
+    entry = json.loads(records[0].getMessage())
+    assert response.headers["X-Trace-Id"] == entry["trace_id"]
+    assert any(event["tool"] == "search_shops" and event["error_code"] == "http_status"
+               for event in entry["tools"])
+    assert "Agent 内部业务请求失败" in caplog.text
+    assert secret not in caplog.text
+    assert "Traceback" not in caplog.text

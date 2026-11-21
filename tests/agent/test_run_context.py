@@ -29,8 +29,9 @@ class RunContextTests(unittest.IsolatedAsyncioTestCase):
             "list_shop_types", "search_nearby_shops", "search_shops",
             "get_shop_evidence", "list_vouchers", "estimate_expense",
         })
-        with self.assertRaises(KeyError):
+        with self.assertRaises(RunLimitExceeded) as failure:
             await context.call_tool("unknown")
+        self.assertEqual(failure.exception.code, "tool_forbidden")
         self.assertEqual(context.tool_calls, 0)
         self.assertEqual(client.calls, 0)
 
