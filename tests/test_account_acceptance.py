@@ -5,16 +5,11 @@ namespaced key prefix per case, like the other acceptance modules.
 """
 
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
-
-def failed(response, status=200):
-    assert response.status_code == status, response.text
-    body = response.json()
-    assert body['success'] is False, body
-    assert body.get('errorMsg')
-    return body
+from tests.conftest import failed
 
 
 def test_11_password_registration_stores_a_hash_and_signs_in(ctx):
@@ -186,12 +181,16 @@ def test_11_reset_requires_a_valid_code(ctx):
     assert '验证码' in body['errorMsg']
 
 
-def test_11_signed_in_user_can_change_the_password(ctx):
-    phone = '13911110010'
+def register_password_user_with_code_session(ctx, phone):
     ctx.data('POST', '/user/register', json={'phone': phone, 'password': 'Local2026'})
     code = ctx.data('POST', '/user/code', params={'phone': phone})['code']
     token = ctx.data('POST', '/user/login', json={'phone': phone, 'code': code})
-    actor = type('A', (), {'token': token})()
+    return SimpleNamespace(token=token)
+
+
+def test_11_signed_in_user_can_change_the_password(ctx):
+    phone = '13911110010'
+    actor = register_password_user_with_code_session(ctx, phone)
 
     body = failed(ctx.request('PUT', '/user/password', actor, json={
         'oldPassword': 'Wrong2026',
@@ -208,10 +207,7 @@ def test_11_signed_in_user_can_change_the_password(ctx):
 
 def test_11_changing_to_the_same_password_is_refused(ctx):
     phone = '13911110011'
-    ctx.data('POST', '/user/register', json={'phone': phone, 'password': 'Local2026'})
-    code = ctx.data('POST', '/user/code', params={'phone': phone})['code']
-    token = ctx.data('POST', '/user/login', json={'phone': phone, 'code': code})
-    actor = type('A', (), {'token': token})()
+    actor = register_password_user_with_code_session(ctx, phone)
 
     body = failed(ctx.request('PUT', '/user/password', actor, json={
         'oldPassword': 'Local2026',

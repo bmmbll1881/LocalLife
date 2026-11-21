@@ -88,12 +88,15 @@ class DecisionGraphTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result["tool_calls"], 0)
                 self.assertEqual(self.paths, [])
 
-    async def test_multiple_categories_ask_user_to_choose(self):
+    def mock_ambiguous_categories(self):
         rows = [
             {"id": 2, "name": "休闲", "icon": "a.png", "sort": 1},
             {"id": 3, "name": "休闲娱乐", "icon": "b.png", "sort": 2},
         ]
         self.overrides[TYPE_PATH] = lambda _: httpx2.Response(200, json=ok(rows))
+
+    async def test_multiple_categories_ask_user_to_choose(self):
+        self.mock_ambiguous_categories()
         result = await self.run_graph()
         self.assertEqual(result["status"], "needs_input")
         self.assertIn("休闲（2）", result["question"])
@@ -102,11 +105,7 @@ class DecisionGraphTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.paths, [TYPE_PATH])
 
     async def test_semantic_choice_resolves_keyword_ambiguity(self):
-        rows = [
-            {"id": 2, "name": "休闲", "icon": "a.png", "sort": 1},
-            {"id": 3, "name": "休闲娱乐", "icon": "b.png", "sort": 2},
-        ]
-        self.overrides[TYPE_PATH] = lambda _: httpx2.Response(200, json=ok(rows))
+        self.mock_ambiguous_categories()
         model = FakeListChatModel(responses=['{"type_id":2,"reason":"休闲"}'])
         result = await self.run_graph(category_mapper=SemanticCategoryMapper(model))
         self.assertEqual(result["matched_type"], {

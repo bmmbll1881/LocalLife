@@ -5,7 +5,7 @@ description = "LocalLife local lifestyle platform powered by FastAPI"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115,<1",
-    "uvicorn[standard]>=0.30,<1",
+    "uvicorn>=0.30,<1",
     "sqlalchemy>=2.0,<3",
     "pymysql[rsa]>=1.1,<2",
     "redis>=5.0,<7",

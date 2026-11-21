@@ -1,22 +1,14 @@
 """Acceptance of the retained decision-support business APIs using real backing services."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import datetime
 import json
 import time
 
 import pytest
 from redis.exceptions import ConnectionError as RedisConnectionError
 
-from tests.conftest import png
-
-
-def failed(response, status=200):
-    assert response.status_code == status, response.text
-    body = response.json()
-    assert body['success'] is False, body
-    assert body.get('errorMsg')
-    return body
+from tests.conftest import failed, png
 
 
 @pytest.mark.parametrize('phone', ['123', 'abcdefghijk', '23912345678', '139１２３４５６７８', ' 13912345678'])

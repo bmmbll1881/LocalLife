@@ -1,7 +1,6 @@
 from datetime import datetime
 import json
 import logging
-import re
 import time
 
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile

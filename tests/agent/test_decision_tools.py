@@ -189,6 +189,17 @@ def expense_input(**changes):
     return EstimateExpenseInput(**values)
 
 
+EXPENSE_SCENARIOS = (
+    ("within_window", False, "requires_conditions", [None, None, None]),
+    ("expired", True, "unavailable", [None, None, None]),
+    ("upcoming", True, "unavailable", [None, None, None]),
+    ("unlisted", True, "unavailable", [None, None, None]),
+    ("unknown", True, "conditional_scenario", [9001, 3001, 1000]),
+    ("unknown", False, "requires_conditions", [None, None, None]),
+)
+UNKNOWN_VALIDITY_NOTE = "有效期未知，金额仅为满足用户假设时的情景，不代表当前可用。"
+
+
 ACTIONS = {
     "get_shop_evidence": {"shop_id": 1},
     "search_shops": {"keyword": "测试"},
@@ -300,14 +311,7 @@ class DecisionAdapterTests(unittest.TestCase):
         self.assertEqual(conditional["per_person_amount"], 3001)
         self.assertIs(conditional["validity_unknown"], False)
 
-        for validity, confirmed, expected, expected_amounts in (
-            ("within_window", False, "requires_conditions", [None, None, None]),
-            ("expired", True, "unavailable", [None, None, None]),
-            ("upcoming", True, "unavailable", [None, None, None]),
-            ("unlisted", True, "unavailable", [None, None, None]),
-            ("unknown", True, "conditional_scenario", [9001, 3001, 1000]),
-            ("unknown", False, "requires_conditions", [None, None, None]),
-        ):
+        for validity, confirmed, expected, expected_amounts in EXPENSE_SCENARIOS:
             with self.subTest(validity=validity, confirmed=confirmed):
                 raw = expense(validity, confirmed)
                 result = parse_expense_response(
@@ -337,7 +341,7 @@ class DecisionAdapterTests(unittest.TestCase):
                 )
                 if validity == "unknown":
                     self.assertIn(
-                        "有效期未知，金额仅为满足用户假设时的情景，不代表当前可用。",
+                        UNKNOWN_VALIDITY_NOTE,
                         result["limitations"],
                     )
 
@@ -684,14 +688,7 @@ class DecisionToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client.mock_calls, [])
 
     async def test_validity_and_confirmation_control_scenario_amounts(self):
-        for validity, confirmed, expected, expected_amounts in (
-            ("expired", True, "unavailable", [None, None, None]),
-            ("upcoming", True, "unavailable", [None, None, None]),
-            ("unlisted", True, "unavailable", [None, None, None]),
-            ("unknown", True, "conditional_scenario", [9001, 3001, 1000]),
-            ("unknown", False, "requires_conditions", [None, None, None]),
-            ("within_window", False, "requires_conditions", [None, None, None]),
-        ):
+        for validity, confirmed, expected, expected_amounts in EXPENSE_SCENARIOS:
             def handler(request):
                 if request.method == "POST":
                     return httpx2.Response(
@@ -736,7 +733,7 @@ class DecisionToolTests(unittest.IsolatedAsyncioTestCase):
                     self.assertNotIn("source_assessment", data)
                     if validity == "unknown":
                         self.assertIn(
-                            "有效期未知，金额仅为满足用户假设时的情景，不代表当前可用。",
+                            UNKNOWN_VALIDITY_NOTE,
                             data["limitations"],
                         )
 

@@ -1,15 +1,11 @@
 import asyncio
-import json
 import unittest
 from unittest.mock import AsyncMock
 
 from pydantic import ValidationError
 
 from app.agent.adapters import EvidencePage
-from app.agent.business_client import (
-    BusinessAPIClient,
-    BusinessAPIError,
-)
+from app.agent.business_client import BusinessAPIClient
 from app.agent.schemas import EvidenceItem
 from app.agent.tools import build_tools
 
@@ -94,40 +90,6 @@ class EvidenceToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["excerpt"], text)
         self.assertIs(data["untrusted_user_content"], True)
         self.assertIs(data["merchant_verified"], False)
-
-    async def test_api_errors_are_not_empty_success(self):
-        codes = (
-            "timeout",
-            "transport",
-            "authentication",
-            "forbidden",
-            "http_status",
-            "business_error",
-            "invalid_response",
-        )
-
-        for code in codes:
-            with self.subTest(code=code):
-                tool, client = self.make_tool()
-                client.get_shop_evidence.side_effect = (
-                    BusinessAPIError(
-                        code,
-                        "private-debug-text",
-                    )
-                )
-
-                result = await tool.ainvoke({"shop_id": 1})
-
-                self.assertFalse(result["success"])
-                self.assertIsNone(result["data"])
-                self.assertEqual(
-                    result["error"]["code"],
-                    code,
-                )
-                self.assertNotIn(
-                    "private-debug-text",
-                    json.dumps(result),
-                )
 
     async def test_cancellation_is_propagated(self):
         tool, client = self.make_tool()

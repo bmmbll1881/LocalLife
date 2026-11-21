@@ -1,13 +1,9 @@
 """Real MySQL/Redis acceptance, with a fresh schema and key namespace per case."""
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import datetime
 import importlib
 import json
-from pathlib import Path
 import struct
-import threading
-import time
 from types import SimpleNamespace
 import uuid
 import zlib
@@ -51,6 +47,14 @@ def pytest_sessionfinish(session, exitstatus):
         'finished_at': datetime.now().isoformat(), 'exit_status': exitstatus,
         'environment': ENVIRONMENT, 'cases': RESULTS, 'cleanup': CLEANUP,
     }, ensure_ascii=False, indent=2), encoding='utf-8')
+
+
+def failed(response, status=200):
+    assert response.status_code == status, response.text
+    body = response.json()
+    assert body['success'] is False, body
+    assert body.get('errorMsg')
+    return body
 
 
 def png():
