@@ -3,8 +3,12 @@ import secrets
 from fastapi import Depends, HTTPException, Request
 
 
+def authorization_token(request: Request) -> str:
+    return request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+
+
 def optional_user(request: Request):
-    token = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+    token = authorization_token(request)
     if not token:
         return None
     redis = request.app.state.service.redis

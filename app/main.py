@@ -1,12 +1,16 @@
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 import logging
 
+import httpx2
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
+from app.agent.llm import ModelNotConfigured, build_chat_model
+from app.agent.session import InMemorySessionStore
+from app.agent_api import router as agent_router
 from app.api import router
 from app.config import ROOT, settings
 from app.schemas import fail
@@ -22,7 +26,21 @@ async def lifespan(app):
     app.state.service = svc
     try:
         await run_in_threadpool(svc.start)
-        yield
+        async with AsyncExitStack() as stack:
+            app.state.agent_sessions = InMemorySessionStore()
+            transport = httpx2.ASGITransport(app=app, raise_app_exceptions=False)
+            app.state.agent_http = await stack.enter_async_context(
+                httpx2.AsyncClient(transport=transport, base_url="http://locallife.internal")
+            )
+            model_http = stack.enter_context(httpx2.Client())
+            model_async_http = await stack.enter_async_context(httpx2.AsyncClient())
+            try:
+                app.state.agent_model = build_chat_model(
+                    http_client=model_http, http_async_client=model_async_http
+                )
+            except ModelNotConfigured:
+                app.state.agent_model = None
+            yield
     finally:
         await run_in_threadpool(svc.close)
 
@@ -62,6 +80,7 @@ def health(request: Request):
 
 
 app.include_router(router)
+app.include_router(agent_router)
 
 # Prevent unknown API requests from falling through to HTML/static assets.
 @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH"], include_in_schema=False)

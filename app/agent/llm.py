@@ -3,6 +3,7 @@
 import json
 import os
 
+import httpx2
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
@@ -17,7 +18,12 @@ class ModelOutputError(RuntimeError):
     """模型响应无法通过输出契约。"""
 
 
-def build_chat_model(*, timeout: float = 20.0) -> BaseChatModel:
+def build_chat_model(
+    *,
+    timeout: float = 20.0,
+    http_client: httpx2.Client | None = None,
+    http_async_client: httpx2.AsyncClient | None = None,
+) -> BaseChatModel:
     model = os.getenv("LOCALLIFE_AGENT_MODEL", "").strip()
     key = os.getenv("LOCALLIFE_AGENT_API_KEY", "").strip()
     if not model or not key:
@@ -25,7 +31,8 @@ def build_chat_model(*, timeout: float = 20.0) -> BaseChatModel:
     options = {"base_url": url} if (url := os.getenv("LOCALLIFE_AGENT_BASE_URL", "").strip()) else {}
     return ChatOpenAI(
         model=model, api_key=key, temperature=0.0, max_retries=1,
-        timeout=timeout, **options,
+        timeout=timeout, http_client=http_client,
+        http_async_client=http_async_client, **options,
     )
 
 

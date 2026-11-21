@@ -33,10 +33,9 @@ def _bill_field():
     return Field(default=None, strict=True, ge=0, le=1_000_000_000)
 
 
-class TurnRequest(AgentModel):
-    """一轮会话的输入：自然语言或结构化条件，可只改账单/确认状态。"""
+class TurnInput(AgentModel):
+    """HTTP 与库级入口共用的轮次字段。"""
 
-    user_id: int = Field(strict=True, gt=0)
     session_id: str | None = Field(default=None, min_length=1, max_length=64)
     text: str | None = Field(default=None, min_length=1, max_length=MAX_TEXT)
     conditions: DecisionRequest | None = None
@@ -57,6 +56,12 @@ class TurnRequest(AgentModel):
         if self.location is not None and self.text is None:
             raise ValueError("location 只能与 text 一起使用")
         return self
+
+
+class TurnRequest(TurnInput):
+    """库级调用的轮次输入，身份由可信调用方提供。"""
+
+    user_id: int = Field(strict=True, gt=0)
 
 
 class TurnRecord(AgentModel):
