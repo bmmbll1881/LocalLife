@@ -159,3 +159,5 @@ class ShopCandidate(AgentModel):
         ge=0,
         description="接口返回的距离，单位米；未提供时保持未知",
     )
+
+    registered_price_per_person_yuan: int | None = Field(default=None, strict=True, ge=0)

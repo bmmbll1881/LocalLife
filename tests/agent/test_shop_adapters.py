@@ -43,6 +43,7 @@ class ShopSearchTests(unittest.TestCase):
         self.assertEqual(item.shop_id, 1)
         self.assertEqual(item.type_id, 2)
         self.assertEqual(item.distance_m, 125.5)
+        self.assertEqual(item.registered_price_per_person_yuan, 80)
         self.assertEqual(
             set(item.model_dump()),
             {
@@ -51,6 +52,7 @@ class ShopSearchTests(unittest.TestCase):
                 "type_id",
                 "address",
                 "distance_m",
+                "registered_price_per_person_yuan",
             },
         )
         self.assertEqual(payload, original)

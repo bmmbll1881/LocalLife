@@ -9,11 +9,14 @@ def authorization_token(request: Request) -> str:
 
 def optional_user(request: Request):
     token = authorization_token(request)
-    if not token:
+    internal = request.scope.get("locallife.agent.internal")
+    if not token and not internal:
         return None
     redis = request.app.state.service.redis
-    user = redis.hgetall("login:token:" + token)
+    user = redis.hgetall("login:token:" + token) if token else None
     if not user:
+        if internal:
+            raise HTTPException(status_code=401, detail="请先登录")
         return None
     redis.expire("login:token:" + token, 1800)
     return {"id": int(user["id"]), "nickName": user.get("nickName", user.get("nick_name", "")),

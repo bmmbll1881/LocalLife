@@ -20,7 +20,7 @@ from app.agent.shop_adapters import ShopSearchPage
 
 NAME_SEARCH_LIMITATIONS = [
     "仅按商铺名称检索，不代表已匹配分类或自然语言偏好。",
-    "未验证距离、预算、口碑或优惠资格。",
+    "名称检索未核验距离、实际消费、口碑或优惠资格。",
     "current 记录请求页码，接口未回传页码供核对。",
 ]
 

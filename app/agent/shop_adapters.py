@@ -65,6 +65,7 @@ def parse_shop_search_response(
             type_id=row.get("typeId"),
             address=row.get("address"),
             distance_m=row.get("distance"),
+            registered_price_per_person_yuan=row.get("avgPrice"),
         )
 
         if item.shop_id in seen:

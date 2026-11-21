@@ -5,7 +5,7 @@ import asyncio
 from app.agent.llm import ModelOutputError
 from app.agent.run_context import AgentContext, RunLimitExceeded
 from app.agent.schemas import DecisionRequest
-from app.agent.state import DecisionState, RunError, Suggestion
+from app.agent.state import BudgetMatch, DecisionState, RunError, Suggestion
 
 
 def _ask(missing: list[str], question: str) -> dict:
@@ -103,6 +103,27 @@ def _ask_category(items: list[dict]) -> dict:
     return _ask(["category"], f"分类里没有匹配项。{reference}你想找哪类商铺？")
 
 
+def _budget_match(shop: dict, budget: int | None) -> BudgetMatch:
+    yuan = shop.get("registered_price_per_person_yuan")
+    price = None if yuan is None else yuan * 100
+    if budget is None:
+        status, reason = "no_budget", "本轮没有人均预算上限。"
+    elif price is None:
+        status, reason = "price_unknown", "商铺资料缺少登记人均价，预算匹配待确认。"
+    elif price > budget:
+        status, reason = "over_budget", "登记人均价高于本轮人均预算。"
+    else:
+        status, reason = "within_budget", "登记人均价在本轮人均预算以内。"
+    shop_id = shop["shop_id"]
+    return {
+        "status": status,
+        "budget_per_person_fen": budget,
+        "registered_price_per_person_fen": price,
+        "source": {"reference": f"shop:{shop_id}", "url": f"/shop-detail.html?id={shop_id}", "field": "avgPrice"},
+        "reason": reason,
+    }
+
+
 async def discover_shops(state: DecisionState, context: AgentContext) -> dict:
     request = state["request"]
     if request["longitude"] is None:
@@ -124,12 +145,17 @@ async def discover_shops(state: DecisionState, context: AgentContext) -> dict:
     result = await context.call_tool(name, **arguments)
     if not result["success"]:
         return {"status": "failed", "errors": [_tool_error(name, result)]}
-    candidates = result["data"]["items"][:5]
+    budget = request["budget_per_person_fen"]
+    candidates = [shop | {"budget_match": _budget_match(shop, budget)}
+                  for shop in result["data"]["items"][:5]]
     limitations = list(result["data"]["limitations"])
     if not candidates:
         detail = "，未放宽半径" if name == "search_nearby_shops" else ""
         limitations.append(f"没有找到商铺，未放宽条件{detail}。")
         return {"status": "completed", "candidates": [], "limitations": limitations}
+    limitations.append("登记人均价仅供预算参考，实际费用以商铺为准。")
+    if any(shop["budget_match"]["status"] == "price_unknown" for shop in candidates):
+        limitations.append("缺少登记人均价的商铺作为待确认备选。")
     return {"candidates": candidates, "limitations": limitations}
 
 
@@ -225,6 +251,7 @@ def _suggestions(candidates, evidence, vouchers, expenses) -> list[Suggestion]:
             "name": shop["name"],
             "address": shop["address"],
             "distance_m": shop["distance_m"],
+            "budget_match": shop["budget_match"],
             "citations": citations,
             "voucher_ids": [item["voucher_id"] for item in voucher_page.get("items", [])],
             "expense": expense,
@@ -238,8 +265,9 @@ async def verify(state: DecisionState, context: AgentContext) -> dict:
     evidence = {page["shop_id"]: page for page in state.get("evidence", [])}
     vouchers = {page["shop_id"]: page for page in state.get("vouchers", [])}
     expenses = {item["shop_id"]: item for item in state.get("expenses", [])}
-    candidate_ids = {shop["shop_id"] for shop in candidates}
-    drafts = state.get("suggestions") or _suggestions(candidates, evidence, vouchers, expenses)
+    eligible = {shop["shop_id"]: shop for shop in candidates
+                if shop["budget_match"]["status"] != "over_budget"}
+    drafts = state.get("suggestions") or _suggestions(eligible.values(), evidence, vouchers, expenses)
     suggestions, errors = [], []
     for draft in drafts:
         shop_id = draft["shop_id"]
@@ -250,7 +278,8 @@ async def verify(state: DecisionState, context: AgentContext) -> dict:
             item["voucher_id"] for item in vouchers.get(shop_id, {}).get("items", [])
         }
         if (
-            shop_id in candidate_ids
+            shop_id in eligible
+            and draft.get("budget_match") == eligible[shop_id]["budget_match"]
             and references.issuperset(draft["citations"])
             and voucher_ids.issuperset(draft["voucher_ids"])
         ):
@@ -264,14 +293,15 @@ async def verify(state: DecisionState, context: AgentContext) -> dict:
     return {"suggestions": suggestions, "errors": errors}
 
 
-def _distance_key(suggestion: Suggestion) -> tuple[bool, float]:
+def _suggestion_key(suggestion: Suggestion) -> tuple[bool, bool, float]:
     distance = suggestion["distance_m"]
-    return distance is None, distance if distance is not None else 0.0
+    return (suggestion["budget_match"]["status"] == "price_unknown",
+            distance is None, distance if distance is not None else 0.0)
 
 
 async def finalize(state: DecisionState, context: AgentContext) -> dict:
     return {
-        "suggestions": sorted(state["suggestions"], key=_distance_key),
+        "suggestions": sorted(state["suggestions"], key=_suggestion_key),
         "limitations": list(dict.fromkeys(state["limitations"])),
         "status": "completed",
         "tool_calls": context.tool_calls,

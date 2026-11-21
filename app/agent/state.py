@@ -13,11 +13,20 @@ class RunError(TypedDict):
     message: str
 
 
+class BudgetMatch(TypedDict):
+    status: Literal["no_budget", "price_unknown", "within_budget", "over_budget"]
+    budget_per_person_fen: int | None
+    registered_price_per_person_fen: int | None
+    source: dict[str, str]
+    reason: str
+
+
 class Suggestion(TypedDict):
     shop_id: int
     name: str
     address: str
     distance_m: float | None
+    budget_match: BudgetMatch
     citations: list[str]
     voucher_ids: list[int]
     expense: dict | None

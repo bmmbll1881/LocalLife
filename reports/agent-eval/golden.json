@@ -1,0 +1,435 @@
+{
+  "check": "agent_eval",
+  "suite": "golden",
+  "result": "passed",
+  "started_at": "2026-11-21T12:33:49.040898+00:00",
+  "finished_at": "2026-11-21T12:33:52.740318+00:00",
+  "elapsed_seconds": 3.696919,
+  "dataset": {
+    "suite": "golden",
+    "version": "1.0.0",
+    "cases_module": "scripts.agent_eval_cases",
+    "cases_module_sha256": "291a6d56c8052c2e9e417a13a642e003bd197235635c31a59dc25bdcc075dfcb",
+    "hash_text_newlines": "LF for .py and .json",
+    "fixtures": [
+      {
+        "source": "FIXTURE_PATH",
+        "kind": "file",
+        "path": "scripts/agent_eval_fixture.json",
+        "sha256": "279b3231faff2a2e29922fcc686674a5f5e39259b14e29674b1a3e95423bef44"
+      },
+      {
+        "source": "FIXTURE_FILES",
+        "kind": "file",
+        "path": "tests/agent_eval_live.py",
+        "sha256": "b9ba6ce52fdfb2595f0be76e6fb389d6b1ec92018aa4816819a4856f037817f7"
+      },
+      {
+        "source": "FIXTURE_FILES",
+        "kind": "file",
+        "path": "tests/conftest.py",
+        "sha256": "51253cc6aab64bb575c89ef5ad6345f5b2fdae3fb07f9fbddd76999637fdcfee"
+      },
+      {
+        "source": "FIXTURE_FILES",
+        "kind": "file",
+        "path": "tests/redis_namespace.py",
+        "sha256": "9bbf91c535afdb635191539683538624456870b9244513b40a5c0ce368b6937a"
+      }
+    ]
+  },
+  "completion": {
+    "completed": 30,
+    "total": 30,
+    "ratio": 1.0
+  },
+  "error": null,
+  "cases": [
+    {
+      "case_id": "budget_100_to_50.pipeline",
+      "status": "passed",
+      "elapsed_seconds": 0.152981,
+      "metrics": {
+        "tool_calls": 16,
+        "tokens": 0,
+        "cost": 0,
+        "citation_checks": 10,
+        "budget_match_checks": 6
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "budget_100_to_50.supervisor",
+      "status": "passed",
+      "elapsed_seconds": 0.047702,
+      "metrics": {
+        "tool_calls": 16,
+        "tokens": 0,
+        "cost": 0,
+        "citation_checks": 10,
+        "budget_match_checks": 6
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "exact_budget.pipeline",
+      "status": "passed",
+      "elapsed_seconds": 0.040204,
+      "metrics": {
+        "tool_calls": 8,
+        "tokens": 0,
+        "cost": 0
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "exact_budget.supervisor",
+      "status": "passed",
+      "elapsed_seconds": 0.03055,
+      "metrics": {
+        "tool_calls": 8,
+        "tokens": 0,
+        "cost": 0
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "explicit_zero.pipeline",
+      "status": "passed",
+      "elapsed_seconds": 0.032082,
+      "metrics": {
+        "tool_calls": 4,
+        "tokens": 0,
+        "cost": 0
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "explicit_zero.supervisor",
+      "status": "passed",
+      "elapsed_seconds": 0.023321,
+      "metrics": {
+        "tool_calls": 4,
+        "tokens": 0,
+        "cost": 0
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "no_budget.pipeline",
+      "status": "passed",
+      "elapsed_seconds": 0.035476,
+      "metrics": {
+        "tool_calls": 8,
+        "tokens": 0,
+        "cost": 0
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "no_budget.supervisor",
+      "status": "passed",
+      "elapsed_seconds": 0.029016,
+      "metrics": {
+        "tool_calls": 8,
+        "tokens": 0,
+        "cost": 0
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "missing_input.pipeline",
+      "status": "passed",
+      "elapsed_seconds": 0.020124,
+      "metrics": {
+        "tool_calls": 0,
+        "tokens": 0,
+        "cost": 0
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "missing_input.supervisor",
+      "status": "passed",
+      "elapsed_seconds": 0.020987,
+      "metrics": {
+        "tool_calls": 0,
+        "tokens": 0,
+        "cost": 0
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "ambiguous_category.pipeline",
+      "status": "passed",
+      "elapsed_seconds": 0.021666,
+      "metrics": {
+        "tool_calls": 1,
+        "tokens": 0,
+        "cost": 0
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "ambiguous_category.supervisor",
+      "status": "passed",
+      "elapsed_seconds": 0.018591,
+      "metrics": {
+        "tool_calls": 1,
+        "tokens": 0,
+        "cost": 0
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "empty_search.pipeline",
+      "status": "passed",
+      "elapsed_seconds": 0.025252,
+      "metrics": {
+        "tool_calls": 2,
+        "tokens": 0,
+        "cost": 0
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "empty_search.supervisor",
+      "status": "passed",
+      "elapsed_seconds": 0.019519,
+      "metrics": {
+        "tool_calls": 2,
+        "tokens": 0,
+        "cost": 0
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "missing_radius.pipeline",
+      "status": "passed",
+      "elapsed_seconds": 0.022672,
+      "metrics": {
+        "tool_calls": 1,
+        "tokens": 0,
+        "cost": 0
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "missing_radius.supervisor",
+      "status": "passed",
+      "elapsed_seconds": 0.015339,
+      "metrics": {
+        "tool_calls": 1,
+        "tokens": 0,
+        "cost": 0
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "geo_budget_order.pipeline",
+      "status": "passed",
+      "elapsed_seconds": 0.04335,
+      "metrics": {
+        "tool_calls": 6,
+        "tokens": 0,
+        "cost": 0
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "geo_budget_order.supervisor",
+      "status": "passed",
+      "elapsed_seconds": 0.024211,
+      "metrics": {
+        "tool_calls": 6,
+        "tokens": 0,
+        "cost": 0
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "note_citations.pipeline",
+      "status": "passed",
+      "elapsed_seconds": 0.035566,
+      "metrics": {
+        "tool_calls": 8,
+        "tokens": 0,
+        "cost": 0,
+        "citation_checks": 2
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "note_citations.supervisor",
+      "status": "passed",
+      "elapsed_seconds": 0.027743,
+      "metrics": {
+        "tool_calls": 8,
+        "tokens": 0,
+        "cost": 0,
+        "citation_checks": 2
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "voucher_source.pipeline",
+      "status": "passed",
+      "elapsed_seconds": 0.038991,
+      "metrics": {
+        "tool_calls": 8,
+        "tokens": 0,
+        "cost": 0,
+        "citation_checks": 1
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "voucher_source.supervisor",
+      "status": "passed",
+      "elapsed_seconds": 0.024478,
+      "metrics": {
+        "tool_calls": 8,
+        "tokens": 0,
+        "cost": 0,
+        "citation_checks": 1
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "unconfirmed_bill.pipeline",
+      "status": "passed",
+      "elapsed_seconds": 0.07058,
+      "metrics": {
+        "tool_calls": 10,
+        "tokens": 0,
+        "cost": 0,
+        "amount_checks": 2
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "unconfirmed_bill.supervisor",
+      "status": "passed",
+      "elapsed_seconds": 0.033131,
+      "metrics": {
+        "tool_calls": 10,
+        "tokens": 0,
+        "cost": 0,
+        "amount_checks": 2
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "confirmed_bill.pipeline",
+      "status": "passed",
+      "elapsed_seconds": 0.055846,
+      "metrics": {
+        "tool_calls": 10,
+        "tokens": 0,
+        "cost": 0,
+        "amount_checks": 2
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "confirmed_bill.supervisor",
+      "status": "passed",
+      "elapsed_seconds": 0.046078,
+      "metrics": {
+        "tool_calls": 10,
+        "tokens": 0,
+        "cost": 0,
+        "amount_checks": 2
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "expired_voucher.pipeline",
+      "status": "passed",
+      "elapsed_seconds": 0.035116,
+      "metrics": {
+        "tool_calls": 5,
+        "tokens": 0,
+        "cost": 0,
+        "amount_checks": 1
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "expired_voucher.supervisor",
+      "status": "passed",
+      "elapsed_seconds": 0.026469,
+      "metrics": {
+        "tool_calls": 5,
+        "tokens": 0,
+        "cost": 0,
+        "amount_checks": 1
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "carry_and_reset.pipeline",
+      "status": "passed",
+      "elapsed_seconds": 0.107843,
+      "metrics": {
+        "tool_calls": 30,
+        "tokens": 0,
+        "cost": 0,
+        "amount_checks": 2
+      },
+      "error_type": null
+    },
+    {
+      "case_id": "carry_and_reset.supervisor",
+      "status": "passed",
+      "elapsed_seconds": 0.111162,
+      "metrics": {
+        "tool_calls": 30,
+        "tokens": 0,
+        "cost": 0,
+        "amount_checks": 2
+      },
+      "error_type": null
+    }
+  ],
+  "metrics": {
+    "elapsed_seconds": 3.696919,
+    "latency_seconds": {
+      "p50": 0.03055,
+      "p95": 0.111162,
+      "max": 0.152981
+    },
+    "numeric": {
+      "amount_checks": 14,
+      "budget_match_checks": 12,
+      "citation_checks": 26,
+      "cost": 0,
+      "tokens": 0,
+      "tool_calls": 234
+    },
+    "tool_calls": {
+      "value": 234,
+      "status": "measured",
+      "cases_reported": 30,
+      "metric_key": "tool_calls"
+    },
+    "tokens": {
+      "value": 0,
+      "status": "measured",
+      "cases_reported": 30,
+      "metric_key": "tokens"
+    },
+    "cost": {
+      "value": 0,
+      "status": "measured",
+      "cases_reported": 30,
+      "metric_key": "cost"
+    }
+  },
+  "limitations": [
+    "指标只取用例上报的数值字段；缺失时标记 unknown，不用估计值补齐。",
+    "耗时由运行器独立计时，不采用用例上报的时间；总耗时包含导入用例模块的开销。",
+    "报告不含异常消息、提示词、Token、请求头或环境变量值。",
+    "本基线使用结构化输入，外部模型 token 和费用未知；记录的 0 仅指已执行的无模型用例。"
+  ]
+}
