@@ -305,7 +305,7 @@ GitHub Actions 分别执行 golden 和 safety，逐例断言全部通过才以�
 
 浏览器回归运行 `uv run --locked python -m scripts.check_agent_browser`。需要 Node.js 能加载 Playwright、已安装 Microsoft Edge，以及本机 MySQL 和 Redis。可通过 `NODE_PATH` 指向已有的 Playwright 安装目录，或用 `LOCALLIFE_BROWSER_CHANNEL=chrome` 选用已安装的 Chrome。脚本使用隔离环境中的临时手机号自动获取开发验证码，不要求预先准备账号；手工按本节体验时才需要使用可登录的本机账号。脚本复用恢复评测的独立测试库和 Redis 命名空间，并在结束后清理。浏览器用例注入 409 与提交后丢失结果的 504，重试实际访问后端并验证 MySQL 幂等回放。真实并发冲突由 recovery 套件独立覆盖。
 
-本轮验收通过 Edge 浏览器回归（390 px 视口，登录、追问、重复提交、来源、费用情景、调整预算、刷新、错误重试、轮次上限及换账号），对应复现命令和输出记录写入本机指南；`tests/agent` 与 `tests/test_frontend_basic.py` 共 210 项通过，另有 195 个子测试通过。真实存储 recovery 共 16/16 通过。第 10 步采用结构化输入，浏览器验收未调用外部模型。详见[第 10 步预算决策前端指南](reports/agent-tutorial/step-10-budget-frontend.md)。
+本轮验收通过 Edge 浏览器回归（390 px 视口，登录、追问、重复提交、来源、费用情景、调整预算、刷新、错误重试、轮次上限及换账号），对应复现命令和输出记录写入本机指南；`tests/agent` 与 `tests/test_frontend_basic.py` 共 210 项通过，另有 195 个子测试通过。真实存储 recovery 共 16/16 通过。第 10 步采用结构化输入，浏览器验收未调用外部模型。详见[第 10 步本机带敲教程](reports/agent-tutorial/step-10-budget-frontend.md)。
 
 #### 第 10 步 Astra 与 Opus 商议结论
 
@@ -320,7 +320,7 @@ GitHub Actions 分别执行 golden 和 safety，逐例断言全部通过才以�
 
 决策页默认用 Supervisor，勾选「启用模型规划（实验）」后以 `orchestration: "model_planner"` 调用认证接口。发现商铺后，模型可调整口碑和优惠专家的先后顺序，最终校验固定执行。规划器接收候选数量和结构化条件的存在状态，并沿用整轮时间预算，单次规划等待至多 8 秒。模型错误或无效输出可在剩余预算内回退至默认顺序，响应标注 `planner_fallback`。
 
-旧 HTTP 客户端省略编排字段时沿用 pipeline，以兼容已有轮次的幂等请求指纹。离线 A/B 各 44 例均连续三次通过，覆盖 golden、safety、topology 和 15 个新增路由、多轮冲突及工具失败场景。脚本化 C 组 3 例均连续三次通过。[离线报告](reports/agent-eval/step11-planner-offline.json) · [本机实现指南](reports/agent-tutorial/step-11-model-planner.md)
+旧 HTTP 客户端省略编排字段时沿用 pipeline，以兼容已有轮次的幂等请求指纹。离线 A/B 各 44 例均连续三次通过，覆盖 golden、safety、topology 和 15 个新增路由、多轮冲突及工具失败场景。脚本化 C 组 3 例均连续三次通过。[离线报告](reports/agent-eval/step11-planner-offline.json) · [第 11 步本机带敲教程](reports/agent-tutorial/step-11-model-planner.md)
 
 首次校正评分后的真实 HTTP 对照中，A/B 各通过 39/39 轮，业务工具均调用 231 次，P95 分别为 61 毫秒和 3.254 秒。B 发出 30 次模型请求，输入 2,400、输出 297 token。初跑中两组各有九轮费用断言失败。修正后按业务规则检查 `requires_conditions`，已保留消费额但确认尚未给出或因预算调整失效时，费用情景存在，预计金额为空，资格未核验且未发生交易。[本机初跑报告](reports/agent-tutorial/step-11-http-initial.json) · [本机配对报告](reports/agent-tutorial/step-11-http-model.json)
 
@@ -336,7 +336,7 @@ C 的文本抽取分别保存偏好原话和检索词，只接受原话中可逐
 
 Supervisor 继续默认，B 保留实验入口并冻结。B 只在口碑和优惠两位专家间排序，模型特征未包含剩余预算，提示已给出选择规则。当前样本里的评分与工具数相同，B 耗时更长。这是当前决策空间、种子和测试负载下的观察。扩大可选动作或可用决策信息后再重开实验，本步沿用已固定的 A/B 矩阵。
 
-第 12 步固定 A，先稳定 C 的提取和检索契约，再比较记忆开关。根据已测延迟和工具量，恢复继续采用轮次级提交，暂缓节点检查点。费用仍无经核实的账单或单价，待可核实的重复执行代价、目标负载或恢复粒度变化时再评估。[本机第 11 步实现指南](reports/agent-tutorial/step-11-model-planner.md)
+第 12 步固定 A，先稳定 C 的提取和检索契约，再比较记忆开关。根据已测延迟和工具量，恢复继续采用轮次级提交，暂缓节点检查点。费用仍无经核实的账单或单价，待可核实的重复执行代价、目标负载或恢复粒度变化时再评估。
 
 ## 企业级交付要求
 
