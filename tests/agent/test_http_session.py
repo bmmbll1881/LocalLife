@@ -153,6 +153,23 @@ def test_text_model_injection(client, monkeypatch):
     assert "people" in result["decision"]["missing"]
 
 
+def test_missing_text_keyword_asks_and_structured_update_replaces_it(client, monkeypatch):
+    model = FakeListChatModel(responses=['{"preference_text":"随便看看","search_keyword":null}'])
+    monkeypatch.setattr(main.app.state, "agent_model", model)
+    first = data(client.post(PATH, headers=ALICE, json={"conditions": {"people": 2}}))
+    second = data(client.post(PATH, headers=ALICE, json={
+        "session_id": first["session_id"], "text": "随便看看",
+    }))
+    assert second["conditions"]["search_keyword"] == ""
+    assert second["decision"]["missing"] == ["preference_text"]
+    assert second["decision"]["tool_calls"] == 0
+    third = data(client.post(PATH, headers=ALICE, json={
+        "session_id": first["session_id"], "conditions": {"preference_text": "火锅"},
+    }))
+    assert "search_keyword" not in third["conditions"]
+    assert third["decision"]["status"] == "completed"
+
+
 @pytest.mark.parametrize("failure, status", [
     (None, 503),
     (IntentError("for test"), 502),

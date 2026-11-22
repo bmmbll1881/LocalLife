@@ -63,6 +63,7 @@ class Server:
     base_url: str = ""
     process: subprocess.Popen | None = None
     starts: int = 0
+    real_model: bool = False
 
     @property
     def log_path(self):
@@ -78,12 +79,13 @@ class Server:
             "IMAGE_UPLOAD_DIR": str(self.folder / "images"),
             "APP_ENV": "development",
             "INITIALIZE_REDIS": "false",
-            "LOCALLIFE_AGENT_MODEL": "",
-            "LOCALLIFE_AGENT_API_KEY": "",
+            "LOCALLIFE_RECOVERY_REAL_MODEL": "1" if self.real_model else "0",
             "LOCALLIFE_RECOVERY_PREFIX": self.prefix,
             "LOCALLIFE_RECOVERY_CONTROL": str(self.folder),
             "PYTHONIOENCODING": "utf-8",
         })
+        if not self.real_model:
+            env.update({"LOCALLIFE_AGENT_MODEL": "", "LOCALLIFE_AGENT_API_KEY": ""})
         with self.log_path.open("ab") as log:
             self.process = subprocess.Popen(
                 [sys.executable, "-m", "scripts.agent_recovery_server"],
@@ -218,7 +220,7 @@ def _clear_namespace(raw, prefix, owner):
 
 
 @contextmanager
-def isolated_environment():
+def isolated_environment(*, real_model=False):
     suffix = uuid.uuid4().hex
     name = f"locallife_recov_{suffix}"
     prefix = f"locallife:acceptance:recovery_{suffix}:"
@@ -250,7 +252,7 @@ def isolated_environment():
         _seed(target_url, prefix)
         engine = create_engine(target_url, hide_parameters=True, poolclass=NullPool)
         cleanup.callback(engine.dispose)
-        server = Server(folder / "primary", engine, prefix)
+        server = Server(folder / "primary", engine, prefix, real_model=real_model)
         cleanup.callback(server.close)
         yield server
 

@@ -108,7 +108,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(first.conditions.preference_text)
         second = await run_turn(
             store, client, self.request(text="火锅"),
-            model=self.model({"preference_text": "火锅"}),
+            model=self.model({"preference_text": "火锅", "search_keyword": "火锅"}),
         )
         self.assertEqual(second.decision["status"], "completed")
         self.assertEqual(second.turn_index, 2)
@@ -149,7 +149,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         )
         turn = await run_turn(
             store, client, self.request(text="烧烤"),
-            model=self.model({"preference_text": "烧烤"}),
+            model=self.model({"preference_text": "烧烤", "search_keyword": "烧烤"}),
         )
         self.assertEqual(turn.conditions.people, 2)
         self.assertEqual(turn.conditions.preference_text, "烧烤")
@@ -425,14 +425,14 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         first = await run_turn(
             store, client, self.request(text="3 个人，休闲"),
             model=self.model({"people": 3, "people_text": "3个人",
-                              "preference_text": "休闲"}),
+                              "preference_text": "休闲", "search_keyword": "休闲"}),
         )
         self.assertEqual(first.decision["status"], "needs_input")
         self.assertIn("候选有", first.decision["question"])
         self.assertIsNone(first.decision["matched_type"])
         second = await run_turn(
             store, client, self.request(text="娱乐"),
-            model=self.model({"preference_text": "娱乐"}),
+            model=self.model({"preference_text": "娱乐", "search_keyword": "娱乐"}),
         )
         self.assertEqual(second.decision["status"], "completed")
         self.assertEqual(second.decision["matched_type"]["type_id"], 2)

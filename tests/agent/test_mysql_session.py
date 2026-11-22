@@ -3,6 +3,7 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from hashlib import sha256
 import sys
 from threading import Event
 
@@ -68,6 +69,24 @@ def test_reset_and_expiry_preserve_idempotency_until_ttl(ctx, monkeypatch):
     store.prune_expired()
     assert ctx.db.one("SELECT COUNT(*) AS n FROM tb_agent_turn")["n"] == 0
     assert ctx.data("POST", "/agent/turn", actor, json=follow_up)["turn_index"] == 1
+
+
+def test_http_implicit_orchestration_replays_legacy_pipeline_fingerprint(ctx):
+    actor = ctx.register()
+    body = {"conditions": {"people": 2}}
+    key = {"Idempotency-Key": "legacy-pipeline"}
+    accepted = ctx.data("POST", "/agent/turn", actor, json=body | {"orchestration": "pipeline"}, headers=key)
+    assert accepted["orchestration"] == "pipeline"
+    legacy_json = (
+        '{"session_id":null,"text":null,"conditions":{"people":2,"budget_per_person_fen":null,'
+        '"longitude":null,"latitude":null,"radius_m":null,"preference_text":null},'
+        '"location":null,"reset":false,"orchestration":"pipeline","bill_amount_fen":null,'
+        '"conditions_confirmed":null,"user_id":' + str(actor.id) + '}'
+    )
+    saved = ctx.db.one("SELECT input_fingerprint FROM tb_agent_turn")
+    assert saved["input_fingerprint"] == sha256(legacy_json.encode()).hexdigest()
+    assert ctx.data("POST", "/agent/turn", actor, json=body, headers=key) == accepted
+    assert ctx.db.one("SELECT COUNT(*) AS n FROM tb_agent_turn")["n"] == 1
 
 
 def test_upgrade_from_previous_schema_is_repeatable(ctx):

@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from app.agent.llm import ModelNotConfigured, build_chat_model
+from app.agent.llm import ModelNotConfigured, build_chat_model, count_model_attempt
 from app.agent_api import router as agent_router
 from app.api import router
 from app.config import ROOT, settings
@@ -39,7 +39,9 @@ async def lifespan(app):
                 httpx2.AsyncClient(transport=transport, base_url="http://locallife.internal")
             )
             model_http = stack.enter_context(httpx2.Client())
-            model_async_http = await stack.enter_async_context(httpx2.AsyncClient())
+            model_async_http = await stack.enter_async_context(
+                httpx2.AsyncClient(event_hooks={"request": [count_model_attempt]})
+            )
             try:
                 app.state.agent_model = build_chat_model(
                     http_client=model_http, http_async_client=model_async_http

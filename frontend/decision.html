@@ -32,6 +32,7 @@
             <label>搜索半径（米） <input v-model="form.radius" type="number" min="1" max="50000" step="1"></label>
             <label>预计整桌消费（元） <input v-model="form.bill" inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?"></label>
             <label class="decision-check"><input v-model="form.confirmed" type="checkbox"> 按符合优惠规则的情景估算</label>
+            <label class="decision-check"><input v-model="useModelPlanner" type="checkbox"> 启用模型规划（实验）</label>
           </details>
           <p v-if="result" class="muted">留空会沿用已有条件。如需清空条件，请开始新会话。</p>
           <button class="btn btn-primary" type="submit">{{ result ? '提交调整' : '查看建议' }}</button>

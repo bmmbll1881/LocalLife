@@ -65,12 +65,25 @@ class DecisionRequest(AgentModel):
         max_length=1000,
         description="用户表达的偏好原文；不代表已经匹配商铺分类",
     )
+    search_keyword: str | None = Field(
+        default=None,
+        max_length=100,
+        exclude_if=lambda value: value is None,
+        description="检索词；空串表示原话中未明确提取，省略时沿用结构化偏好",
+    )
 
     @model_validator(mode="after")
     def validate_coordinates(self: Self) -> Self:
         """验证经度和纬度同时存在或同时不存在。"""
         if (self.longitude is not None) != (self.latitude is not None):
             raise ValueError("经度和纬度必须同时存在或同时不存在")
+        if self.search_keyword is not None and (
+            self.preference_text is None
+            or (self.search_keyword and (
+                not self.search_keyword.strip() or self.search_keyword not in self.preference_text
+            ))
+        ):
+            raise ValueError("检索词必须来自偏好原话")
 
         return self
 

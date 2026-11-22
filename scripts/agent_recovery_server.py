@@ -6,11 +6,30 @@ import os
 from pathlib import Path
 import re
 
+from langchain_core.messages import AIMessage
 import redis
 from sqlalchemy.engine import make_url
 import uvicorn
 
 from tests.redis_namespace import NamespacedRedis
+
+
+FAULT_MODES = ("invalid", "error")
+
+
+class PlannerFaultModel:
+    """Deterministic model substitute that fails only when planning is attempted."""
+
+    def __init__(self, mode: str):
+        self.mode = mode
+
+    async def ainvoke(self, _messages, **_kwargs):
+        logging.getLogger("locallife.agent.turn").info(
+            '{"event":"recovery_planner_fault","mode":"%s"}' % self.mode
+        )
+        if self.mode == "error":
+            raise RuntimeError("Recovery planner failure injection")
+        return AIMessage(content='{"first":"verification"}')
 
 
 async def serve(application, control: Path):
@@ -53,7 +72,16 @@ def main():
     def disabled(**_kwargs):
         raise ModelNotConfigured("Recovery evaluation disables model requests")
 
-    application.build_chat_model = disabled
+    fault = os.environ.get("LOCALLIFE_RECOVERY_PLANNER_FAULT", "").strip()
+    real_model = os.environ.get("LOCALLIFE_RECOVERY_REAL_MODEL") == "1"
+    if fault and fault not in FAULT_MODES:
+        raise RuntimeError("unknown_planner_fault")
+    if fault and real_model:
+        raise RuntimeError("planner_fault_requires_disabled_model")
+    if not real_model:
+        application.build_chat_model = (
+            (lambda **_kwargs: PlannerFaultModel(fault)) if fault else disabled
+        )
     logging.getLogger().setLevel(logging.CRITICAL)
     trace_log = logging.getLogger("locallife.agent.turn")
     trace_log.setLevel(logging.INFO)

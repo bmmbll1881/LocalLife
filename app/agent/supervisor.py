@@ -11,6 +11,7 @@ from app.agent.business_client import BusinessAPIClient
 from app.agent.category_mapper import SemanticCategoryMapper
 from app.agent.experts import ExpertAgent, default_experts
 from app.agent.graph import initial_state
+from app.agent.planner import ModelPlanner
 from app.agent.run_context import AgentContext, RunBudget, RunLimitExceeded, ToolAuthorizationError
 from app.agent.schemas import DecisionRequest
 from app.agent.state import DecisionState
@@ -22,7 +23,9 @@ class Supervisor:
     def __init__(self, experts: dict[AgentRole, ExpertAgent] | None = None):
         self.experts = experts or default_experts()
 
-    async def run(self, state: DecisionState, context: AgentContext) -> dict:
+    async def run(
+        self, state: DecisionState, context: AgentContext, planner: ModelPlanner | None = None,
+    ) -> dict:
         update = await nodes.check_conditions(state, context)
         work = dict(state)
         work["limitations"] = [*state.get("limitations", []), *update.get("limitations", [])]
@@ -31,7 +34,24 @@ class Supervisor:
                      if key not in ("limitations", "errors")})
         if update["status"] != "running":
             return self._terminal(work, context)
-        for role in AgentRole:
+        roles = list(AgentRole)
+        for index in range(len(roles)):
+            if index == 1 and planner is not None and work["candidates"]:
+                try:
+                    first = await planner.prioritize(work, context)
+                except RunLimitExceeded:
+                    raise
+                except Exception:
+                    context.check_time()
+                    work["limitations"].append("模型规划失败，本轮使用默认专家顺序。")
+                    work["errors"].append({
+                        "code": "planner_fallback", "scope": "planner",
+                        "message": "模型未能返回可用的专家顺序。",
+                    })
+                else:
+                    if first == AgentRole.VOUCHER:
+                        roles[1], roles[2] = roles[2], roles[1]
+            role = roles[index]
             try:
                 result = await self._handoff(role, work, context)
             except RunLimitExceeded as error:
@@ -119,11 +139,15 @@ class Supervisor:
         return merged
 
 
-def build_supervisor_graph(context: AgentContext, supervisor: Supervisor | None = None) -> CompiledStateGraph:
+def build_supervisor_graph(
+    context: AgentContext, supervisor: Supervisor | None = None, planner: ModelPlanner | None = None,
+) -> CompiledStateGraph:
     supervisor = supervisor or Supervisor()
 
     async def run_supervisor_node(state: DecisionState, run_context: AgentContext) -> dict:
-        return await supervisor.run(state, run_context)
+        if planner is None:
+            return await supervisor.run(state, run_context)
+        return await supervisor.run(state, run_context, planner)
 
     graph = StateGraph(DecisionState)
     graph.add_node("supervisor", bind_node(run_supervisor_node, context, name="supervisor"))
@@ -143,12 +167,13 @@ async def run_supervisor(
     conditions_confirmed: bool = False,
     category_mapper: SemanticCategoryMapper | None = None,
     supervisor: Supervisor | None = None,
+    planner: ModelPlanner | None = None,
     allowed_tools: frozenset[str] = READ_ONLY_TOOLS,
     trace: TurnTrace | None = None,
 ) -> dict:
     context = AgentContext(client, budget=budget, category_mapper=category_mapper,
                            allowed_tools=allowed_tools, trace=trace)
-    result = await build_supervisor_graph(context, supervisor).ainvoke(
+    result = await build_supervisor_graph(context, supervisor, planner).ainvoke(
         initial_state(request, bill_amount_fen=bill_amount_fen,
                       conditions_confirmed=conditions_confirmed)
     )

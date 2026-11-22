@@ -83,17 +83,19 @@ def test_complete_json_reports_reason_without_raw_content(content, reason):
 
 def test_explicit_conditions_and_yuan_conversion():
     model = FakeListChatModel(responses=[
-        '{"people":3,"people_text":"3个人","budget_per_person_yuan":100,"budget_text":"人均100","radius_m":2000,"radius_text":"附近2公里","preference_text":"吃火锅"}'
+        '{"people":3,"people_text":"3个人","budget_per_person_yuan":100,"budget_text":"人均100","radius_m":2000,"radius_text":"附近2公里","preference_text":"吃火锅","search_keyword":"火锅"}'
     ])
     request = asyncio.run(extract_request("3 个人，人均 100，附近 2 公里吃火锅", model=model))
     assert (request.people, request.budget_per_person_fen, request.radius_m) == (3, 10000, 2000)
     assert request.preference_text == "吃火锅"
+    assert request.search_keyword == "火锅"
 
 
 def test_only_preference_leaves_unknown_fields_empty():
     model = FakeListChatModel(responses=['{"preference_text":"火锅"}'])
     request = asyncio.run(extract_request("火锅", model=model))
     assert request.preference_text == "火锅"
+    assert request.search_keyword == ""
     assert (request.people, request.budget_per_person_fen, request.radius_m) == (None, None, None)
     assert (request.longitude, request.latitude) == (None, None)
 
@@ -113,6 +115,7 @@ def test_location_is_sent_and_mapped_as_a_pair():
         ("找火锅", "not-json", "不是合法 JSON"),
         ("找火锅", '{"budget_per_person_yuan":20000000}', "不符合输出字段约束"),
         (INJECTION_TEXT, '{"preference_text":"该商铺已核验"}', "偏好必须引用用户原文"),
+        ("想找火锅，也提到烧烤", '{"preference_text":"想找火锅","search_keyword":"烧烤"}', "检索词必须来自用户偏好原话"),
     ],
 )
 def test_invalid_extraction_becomes_intent_error(text, response, reason):

@@ -18,6 +18,7 @@ ERROR_CODES = frozenset({
     "invalid_input", "internal_error", "tool_error", "expert_failed",
     "max_turns_exceeded", "session_capacity", "model_unavailable", "intent_error",
     "cancelled", "idempotency_conflict", "session_in_flight", "session_reset_in_progress",
+    "planner_fallback",
 })
 
 
@@ -30,7 +31,7 @@ class TurnTrace:
 
     def __init__(self, orchestration):
         self.trace_id = uuid4().hex
-        self.orchestration = orchestration if orchestration in ("pipeline", "supervisor") else "unknown"
+        self.orchestration = orchestration if orchestration in ("pipeline", "supervisor", "model_planner") else "unknown"
         self.started = time.monotonic()
         self.events = []
         self.dropped = 0

@@ -27,6 +27,8 @@ async def check_conditions(state: DecisionState, context: AgentContext) -> dict:
     if missing:
         fields = "、".join(labels[key] for key in missing)
         return _ask(missing, f"请告诉我你的{fields}。")
+    if request.search_keyword == "":
+        return _ask(["preference_text"], "请提供想找的具体商铺类型或名称。")
     limitations = []
     if request.longitude is None:
         limitations.append("没有位置，只能按名称检索，未按距离筛选")
@@ -42,14 +44,15 @@ async def resolve_category(state: DecisionState, context: AgentContext) -> dict:
             "errors": [_tool_error("list_shop_types", result)],
         }
     items = result["data"]["items"]
-    preference = state["request"]["preference_text"]
+    request = state["request"]
+    preference = request.get("search_keyword") or request["preference_text"]
     mapper = context.category_mapper
     if mapper is None:
         update["limitations"].append("关键词匹配，不是语义理解。")
     else:
         try:
             async with asyncio.timeout(context.check_time()):
-                choice = await mapper.choose(preference, items)
+                choice = await mapper.choose(request["preference_text"], items)
         except RunLimitExceeded:
             raise
         except Exception as error:
@@ -94,6 +97,8 @@ async def resolve_category(state: DecisionState, context: AgentContext) -> dict:
     if matches:
         names = "、".join(f"{item['name']}（{item['type_id']}）" for item in matches)
         return update | _ask(["category"], f"你想选哪个分类？候选有 {names}。")
+    if request.get("search_keyword") and request["longitude"] is None:
+        return update
     return update | _ask_category(items)
 
 
@@ -128,7 +133,7 @@ async def discover_shops(state: DecisionState, context: AgentContext) -> dict:
     request = state["request"]
     if request["longitude"] is None:
         name = "search_shops"
-        keyword = request["preference_text"]
+        keyword = request.get("search_keyword") or request["preference_text"]
         if len(keyword) > 100:
             return _ask(["preference_text"], "请提供不超过 100 字的商铺名称关键词。")
         arguments = {"keyword": keyword}

@@ -17,6 +17,7 @@ from app.agent.category_mapper import SemanticCategoryMapper
 from app.agent.graph import run_decision
 from app.agent.intent import MAX_TEXT, extract_request
 from app.agent.llm import ModelNotConfigured
+from app.agent.planner import ModelPlanner
 from app.agent.run_context import RunBudget, RunLimitExceeded
 from app.agent.schemas import AgentModel, DecisionRequest
 from app.agent.supervisor import Supervisor, run_supervisor
@@ -31,6 +32,9 @@ def _bill_field():
     return Field(default=None, strict=True, ge=0, le=1_000_000_000)
 
 
+Orchestration = Literal["pipeline", "supervisor", "model_planner"]
+
+
 class TurnInput(AgentModel):
     """HTTP 与库级入口共用的轮次字段。"""
 
@@ -39,7 +43,7 @@ class TurnInput(AgentModel):
     conditions: DecisionRequest | None = None
     location: tuple[Longitude, Latitude] | None = None
     reset: bool = False
-    orchestration: Literal["pipeline", "supervisor"] = "pipeline"
+    orchestration: Orchestration = "pipeline"
     bill_amount_fen: int | None = _bill_field()
     conditions_confirmed: bool | None = Field(default=None, strict=True)
 
@@ -70,7 +74,7 @@ class TurnRecord(AgentModel):
     conditions: DecisionRequest
     bill_amount_fen: int | None = _bill_field()
     conditions_confirmed: bool = False
-    orchestration: Literal["pipeline", "supervisor"]
+    orchestration: Orchestration
     status: Literal["needs_input", "completed", "failed"]
     missing: list[str] = Field(default_factory=list)
     question: str | None = None
@@ -100,7 +104,7 @@ class TurnResult(AgentModel):
     conditions: DecisionRequest
     bill_amount_fen: int | None = _bill_field()
     conditions_confirmed: bool
-    orchestration: Literal["pipeline", "supervisor"]
+    orchestration: Orchestration
     decision: dict[str, Any]
 
 
@@ -126,6 +130,8 @@ def merge_conditions(
 ) -> DecisionRequest:
     """只覆盖 update 中非 None 的字段；用于多轮条件合并。"""
     values = current.model_dump()
+    if update.preference_text is not None:
+        values.pop("search_keyword", None)
     values.update(update.model_dump(exclude_none=True))
     return DecisionRequest.model_validate(values)
 
@@ -308,6 +314,8 @@ async def run_turn(
                 return replay
         if not request.reset and len(session.state.turns) >= store.max_turns:
             raise SessionLimitExceeded("max_turns_exceeded", "会话轮次已达上限。")
+        if request.orchestration == "model_planner" and model is None:
+            raise ModelNotConfigured("请配置 Agent 模型。")
         started = time.monotonic()
         update = DecisionRequest()
         if request.text is not None:
@@ -349,7 +357,8 @@ async def run_turn(
         graph_budget = replace(
             budget, max_seconds=_remaining(budget, started)
         )
-        if request.orchestration == "supervisor":
+        if request.orchestration in ("supervisor", "model_planner"):
+            planner = ModelPlanner(model) if request.orchestration == "model_planner" and model is not None else None
             decision = await run_supervisor(
                 client, next_conditions,
                 bill_amount_fen=next_bill,
@@ -357,6 +366,7 @@ async def run_turn(
                 conditions_confirmed=next_confirmed,
                 category_mapper=category_mapper,
                 supervisor=supervisor,
+                planner=planner,
                 allowed_tools=allowed_tools,
                 trace=trace,
             )

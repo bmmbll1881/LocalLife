@@ -2,8 +2,10 @@ import unittest
 import asyncio
 
 import httpx2
+from langchain_core.messages import AIMessage
 
 from app.agent.graph import run_decision
+from app.agent.planner import ModelPlanner
 from app.agent.run_context import RunBudget
 from app.agent.schemas import DecisionRequest
 from app.agent.supervisor import Supervisor, run_supervisor
@@ -34,6 +36,33 @@ class FakeClient:
 
 
 class SupervisorTests(unittest.IsolatedAsyncioTestCase):
+    async def test_model_planner_can_only_reorder_independent_experts(self):
+        class Model:
+            async def ainvoke(self, messages):
+                self.messages = messages
+                return AIMessage(content='{"first":"voucher"}')
+
+        model = Model()
+        request = DecisionRequest(people=2, preference_text="火锅")
+        baseline = await run_supervisor(FakeClient(), request)
+        planned = await run_supervisor(FakeClient(), request, planner=ModelPlanner(model))
+        self.assertNotIn("火锅", model.messages[1].content)
+        self.assertEqual(planned["steps"], ["supervisor", "shop_discovery", "voucher",
+                                            "evidence", "verification", "finalize"])
+        self.assertEqual({k: v for k, v in planned.items() if k != "steps"},
+                         {k: v for k, v in baseline.items() if k != "steps"})
+
+    async def test_model_planner_falls_back_on_invalid_role(self):
+        class Model:
+            async def ainvoke(self, _messages):
+                return AIMessage(content='{"first":"verification"}')
+
+        request = DecisionRequest(people=2, preference_text="火锅")
+        planned = await run_supervisor(FakeClient(), request, planner=ModelPlanner(Model()))
+        self.assertEqual(planned["status"], "completed")
+        self.assertEqual(planned["steps"][2:4], ["evidence", "voucher"])
+        self.assertEqual([error["code"] for error in planned["errors"]], ["planner_fallback"])
+
     async def test_handoffs_and_step_order(self):
         request = DecisionRequest(people=2, preference_text="火锅")
         result = await run_supervisor(FakeClient(), request)

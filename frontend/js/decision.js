@@ -74,6 +74,7 @@ new Vue({
     error: "",
     result: null,
     pending: null,
+    useModelPlanner: false,
     form: editable(null),
   },
   computed: {
@@ -158,7 +159,10 @@ new Vue({
           latitude: latitude === "" ? null : Number(latitude),
           radius_m: radius === "" ? null : Number(radius),
         }).filter(([, value]) => value !== null));
-        const body = { conditions, conditions_confirmed: confirmed, orchestration: "supervisor" };
+        const body = {
+          conditions, conditions_confirmed: confirmed,
+          orchestration: this.useModelPlanner ? "model_planner" : "supervisor",
+        };
         if (this.result) body.session_id = this.result.session_id;
         if (bill !== "") body.bill_amount_fen = fen(bill);
         const pending = { key: crypto.randomUUID(), body, form: { ...this.form } };
@@ -189,7 +193,7 @@ new Vue({
         this.form = editable(this.result);
         this.save();
       } catch (error) {
-        if (error.status === 422 || error.code === "max_turns_exceeded") {
+        if (error.status === 422 || ["max_turns_exceeded", "model_unavailable"].includes(error.code)) {
           this.pending = null;
           this.exhausted = error.code === "max_turns_exceeded";
           this.save();
