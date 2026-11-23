@@ -141,29 +141,19 @@ class BusinessAPIClientTests(unittest.IsolatedAsyncioTestCase):
                     "invalid_response",
                 )
 
-    async def test_timeout_is_classified(self):
-        def handler(request):
-            raise httpx2.ReadTimeout(
-                "simulated timeout",
-                request=request,
-            )
+    async def test_transport_errors_are_classified(self):
+        for error_type, expected in (
+            (httpx2.ReadTimeout, "timeout"),
+            (httpx2.ConnectError, "transport"),
+        ):
+            with self.subTest(error_type=error_type):
+                def handler(request):
+                    raise error_type("simulated transport error", request=request)
 
-        with self.assertRaises(BusinessAPIError) as caught:
-            await self.fetch(handler)
+                with self.assertRaises(BusinessAPIError) as caught:
+                    await self.fetch(handler)
 
-        self.assertEqual(caught.exception.code, "timeout")
-
-    async def test_connection_failure_is_classified(self):
-        def handler(request):
-            raise httpx2.ConnectError(
-                "simulated connection failure",
-                request=request,
-            )
-
-        with self.assertRaises(BusinessAPIError) as caught:
-            await self.fetch(handler)
-
-        self.assertEqual(caught.exception.code, "transport")
+                self.assertEqual(caught.exception.code, expected)
 
     async def test_cancellation_is_propagated(self):
         async def handler(request):
