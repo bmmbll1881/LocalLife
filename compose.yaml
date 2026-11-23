@@ -1,0 +1,73 @@
+name: locallife-baseline
+
+x-app-environment: &app-environment
+  APP_ENV: container
+  DB_HOST: mysql
+  DB_NAME: locallife
+  DB_USERNAME: locallife
+  DB_PASSWORD: locallife-local-app
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: locallife-local-root
+      MYSQL_DATABASE: locallife
+      MYSQL_USER: locallife
+      MYSQL_PASSWORD: locallife-local-app
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./database/locallife.sql:/docker-entrypoint-initdb.d/01-locallife.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -h 127.0.0.1 -u $$MYSQL_USER $$MYSQL_DATABASE -Nse 'SELECT 1 FROM tb_shop LIMIT 1'"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    image: locallife-baseline-app:local
+    build: .
+    command: ["python", "scripts/upgrade_database.py"]
+    environment: *app-environment
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  app:
+    image: locallife-baseline-app:local
+    pull_policy: never
+    environment:
+      <<: *app-environment
+      INITIALIZE_REDIS: "true"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:18081:8081"
+    volumes:
+      - image-data:/opt/locallife/frontend/imgs
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8081/api/health', timeout=3).close()"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  mysql-data:
+  redis-data:
+  image-data:

@@ -101,6 +101,36 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start-backend.ps1 -StartRedis
 
 页面 `http://127.0.0.1:8081`，API 文档 `/docs`，健康检查 `/api/health`。Ctrl+C 停止，无独立前端服务。
 
+### Docker 容器基线
+
+使用 Docker Desktop 的 Linux 引擎与 Docker Compose。在仓库根目录执行：
+
+```powershell
+docker compose --env-file .env.example up --build --wait
+curl.exe --fail http://127.0.0.1:18081/api/health
+uv run --locked python -m scripts.check_docker_capacity --output reports/agent-tutorial/docker-capacity.json
+docker compose --env-file .env.example down
+```
+
+容器仅在 `127.0.0.1:18081` 发布应用，MySQL 与 Redis 通过项目网络访问。首次创建 MySQL 卷时导入仓库种子，迁移成功后才启动应用。数据卷保存 MySQL、Redis 和上传图片，`down` 保留卷。基线使用隔离测试凭据和临时测试账号，模型与 Youju 配置默认关闭。显式指定 `.env.example` 可跳过宿主私有 `.env`，应用构建上下文只包含构建所需文件。
+
+2026-11-23 在 Docker Desktop Linux 引擎 29.9.3（20 个逻辑 CPU、约 7.62 GiB 可用内存）测得以下结果。应用使用单个 Uvicorn 进程，三个服务共享引擎资源。每档预热 5 秒、测量 30 秒。请求使用结构化 Supervisor、新会话、仓库种子商铺 1 和 3 及 MySQL 记忆写入，成功响应均报告 0 次外部模型尝试。
+
+| 并发 | 请求数 | 请求/秒 | P95（毫秒） | 错误 |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 651 | 21.70 | 60.32 | 0 |
+| 5 | 732 | 24.40 | 279.21 | 0 |
+| 10 | 693 | 23.10 | 596.49 | 0 |
+| 15 | 668 | 22.27 | 863.55 | 0 |
+
+启用真实模型或 Youju 后的并发容量、实际模型账单和容器备份恢复时间待验收。
+
+### Docker Youju 合成夹具验收
+
+使用上游 `traceable-kb-qa` 提交 `9be8e1eaa5d2a6bf92c59b56cdfc04d92a70578` 的独立 PostgreSQL、Redis 和 Youju 容器，接入本机 Ollama 的 `qwen3:4b` 与 `qwen3-embedding:0.6b`。测试资料是合成夹具，绑定种子商铺 1，不能作为真实营业资料。Docker LocalLife 通过 stdio MCP 查询，返回原文摘录、文档 ID、chunk ID、字符位置、run ID 和 trace ID。session 详情可回查同一引用，重复的幂等请求字节一致。未绑定的商铺 3 被拒绝，原有商铺 1 业务笔记（source_id 5）保留，匿名请求返回 401，另一账号读取 session 返回 404。证据见 [docker-youju-fixture.json](reports/agent-tutorial/docker-youju-fixture.json)。
+
+本次使用本机 Ollama，没有外部付费模型调用，无法产生正式模型账单。正式 Youju 资料绑定、真实商户授权和费用仍待提供访问后复验，合成夹具不计入正式资料验收。
+
 ### Agent 证据链路联调
 
 开发环境取验证码使用 `POST /api/user/code?phone=<手机号>`（query 参数），登录使用 `POST /api/user/login`（JSON 请求体 `{"phone":"<手机号>","code":"<六位验证码>"}`）。登录可能为新手机号创建用户，建议复用已有测试账号。
@@ -374,14 +404,14 @@ Supervisor 继续默认，B 保留实验入口并冻结。B 只在口碑和优�
 | 能力 | 当前状态与完成方向 |
 | --- | --- |
 | 版本迁移 | 当前为自有增量脚本；Alembic 升级、新库和已有库恢复路径待完成 |
-| AI 任务运行边界 | 已有共享并发、超时及用户隔离，轮次持久化和 Windows 本机负载演练已验证。目标部署负载待验证 |
+| AI 任务运行边界 | 已有共享并发、超时及用户隔离，轮次持久化已验证。Windows 和 Docker 均已完成结构化 Supervisor 容量基线，启用外部依赖的并发容量待验证 |
 | 多 Agent 协作 | 已实现确定性 Supervisor + 四专家、结构化 handoff、状态切片隔离、深度 1 与共享 handoff 预算。HTTP 支持 Supervisor、流水线和可选模型专家排序 |
 | 长期记忆 | 画像、情节、向量召回、用户隔离、TTL 与删除已实现，决策页支持跨设备恢复 |
 | 身份与工具权限 | 已实现认证用户的会话隔离和工具允许列表。部署密钥保护待完善 |
 | 数据质量 | 已有来源与未知状态标识；系统化数据盘点、时效策略和事实引用校验待完成 |
 | 可观测性 | 已有 HTTP 轮次与工具日志关联、错误码和耗时。节点级关联、聚合调用量与成本记录待完成 |
 | Agent 评估 | 已交付结构化 golden/topology/safety/live 基线和 golden/safety 门禁，完成本机真实模型规划器与记忆开关对照。更广的模型与提示词评估及实际费用待补充 |
-| 容量与恢复 | 完成本机单进程容量、超时及饱和降级，已从备份恢复业务、会话与记忆，目标部署下的容量和恢复时间待验证 |
+| 容量与恢复 | 完成 Windows 单进程容量、超时及饱和降级演练，以及 Docker 结构化容量基线。Windows 已从备份恢复业务、会话与记忆，Docker 备份恢复时间待验证 |
 
 评论、回复、举报、资料编辑、地图消息、会员积分和完整后台不因“企业级”自动纳入；不自研通用数据、监控或评估平台。订单可靠性专项、交易状态对账、支付及商户结算从正式范围中删除，不作为延期任务。
 
