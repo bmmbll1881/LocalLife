@@ -64,6 +64,8 @@ class Server:
     process: subprocess.Popen | None = None
     starts: int = 0
     real_model: bool = False
+    redis_port: int | None = None
+    server_pid: int | None = None
 
     @property
     def log_path(self):
@@ -86,6 +88,11 @@ class Server:
         })
         if not self.real_model:
             env.update({"LOCALLIFE_AGENT_MODEL": "", "LOCALLIFE_AGENT_API_KEY": ""})
+        if self.redis_port is not None:
+            env.update({"REDIS_HOST": "127.0.0.1", "REDIS_PORT": str(self.redis_port),
+                        "REDIS_DATABASE": "0", "REDIS_PASSWORD": "", "LOCALLIFE_RECOVERY_RESTORED": "1"})
+        if os.environ.get("LOCALLIFE_RECOVERY_REAL_YOUJU") != "1":
+            env["LOCALLIFE_RAG_MCP_COMMAND"] = ""
         with self.log_path.open("ab") as log:
             self.process = subprocess.Popen(
                 [sys.executable, "-m", "scripts.agent_recovery_server"],
@@ -99,7 +106,7 @@ class Server:
                 if code is not None:
                     raise RecoveryFailure(f"Uvicorn exited during startup (exit {code})")
                 try:
-                    port = int((self.folder / "ready").read_text(encoding="ascii"))
+                    port, self.server_pid = map(int, (self.folder / "ready").read_text(encoding="ascii").split())
                     self.base_url = f"http://127.0.0.1:{port}"
                     if client.get(self.base_url + "/api/health").status_code == 200:
                         return

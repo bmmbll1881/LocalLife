@@ -62,11 +62,13 @@ class BusinessAPIClient:
         http: httpx2.AsyncClient,
         *,
         token: str,
+        knowledge=None,
     ):
         if not isinstance(token, str) or not token.strip():
             raise ValueError("必须提供当前用户的原始 Token")
         self._http = http
         self._token = token.strip()
+        self.knowledge = knowledge
 
     async def _request_json(
         self,

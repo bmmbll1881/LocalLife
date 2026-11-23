@@ -26,6 +26,7 @@ DDL = [
 ]
 
 AGENT_VERSION = "20261121-agent-turn-storage"
+MEMORY_VERSION = "20261123-agent-memory"
 AGENT_STORAGE_DDL = """CREATE TABLE IF NOT EXISTS tb_agent_storage (
     id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
     epoch BIGINT UNSIGNED NOT NULL,
@@ -52,6 +53,20 @@ AGENT_DDL = [
         result_json LONGTEXT NOT NULL,
         PRIMARY KEY (user_id, session_id, revision),
         UNIQUE KEY uq_agent_turn_key (user_id, session_id, key_digest)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""",
+    """CREATE TABLE IF NOT EXISTS tb_agent_memory (
+        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+        user_id BIGINT UNSIGNED NOT NULL,
+        source_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+        kind ENUM('user_profile', 'decision_turn') NOT NULL,
+        payload LONGTEXT NOT NULL,
+        source_json LONGTEXT NOT NULL,
+        vector_json LONGTEXT NULL,
+        updated_at DATETIME(6) NOT NULL,
+        expires_at DATETIME(6) NOT NULL,
+        UNIQUE KEY uq_agent_memory_source (user_id, source_key),
+        KEY ix_agent_memory_recent (user_id, kind, updated_at, id),
+        KEY ix_agent_memory_expiry (expires_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""",
 ]
 
@@ -127,6 +142,8 @@ def upgrade(db, redis):
                 )
             db.execute("INSERT IGNORE INTO tb_schema_version(version) VALUES (:version)",
                        {"version": AGENT_VERSION}, conn)
+            db.execute("INSERT IGNORE INTO tb_schema_version(version) VALUES (:version)",
+                       {"version": MEMORY_VERSION}, conn)
             conn.commit()
         finally:
             conn.execute(text("SELECT RELEASE_LOCK('locallife-schema')"))
@@ -135,9 +152,9 @@ def upgrade(db, redis):
 def require_schema(db):
     try:
         row = db.one("SELECT COUNT(*) AS n FROM tb_schema_version "
-                     "WHERE version IN ('20261115-decision-support', :agent)",
-                     {"agent": AGENT_VERSION})
+                     "WHERE version IN ('20261115-decision-support', :agent, :memory)",
+                     {"agent": AGENT_VERSION, "memory": MEMORY_VERSION})
     except Exception as error:
         raise RuntimeError("请先运行 .venv\\Scripts\\python.exe scripts\\upgrade_database.py") from error
-    if row["n"] != 2:
+    if row["n"] != 3:
         raise RuntimeError("业务数据库迁移尚未完成，请运行 scripts/upgrade_database.py")

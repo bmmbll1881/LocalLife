@@ -10,6 +10,11 @@
   border: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
+.decision-account { margin-bottom: var(--space-4); }
+.decision-account summary { min-height: 44px; align-content: center; font-weight: 700; }
+.decision-account .decision-form { margin-top: var(--space-4); }
+.decision-account .btn { white-space: normal; text-align: left; }
+.decision-account small + .btn { display: block; margin-top: var(--space-2); }
 .decision-form fieldset { min-width: 0; padding: 0; border: 0; margin: 0; }
 .decision-form legend { font-weight: 700; }
 .decision-form label { display: grid; gap: var(--space-1); margin-block: var(--space-3); }

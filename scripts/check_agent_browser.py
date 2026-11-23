@@ -32,6 +32,7 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--real-model", type=Path, metavar="REPORT")
     modes.add_argument("--planner-unavailable", action="store_true")
+    modes.add_argument("--memory", type=Path, metavar="REPORT")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     if args.report is not None and not args.planner_unavailable:
@@ -47,6 +48,8 @@ def main():
             command.append("--planner-unavailable")
             if args.report is not None:
                 command.append(str(args.report))
+        elif args.memory is not None:
+            command.extend(["--memory", str(args.memory)])
         try:
             subprocess.run(command, check=True)
         finally:

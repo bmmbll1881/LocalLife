@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
+from app.agent.knowledge import service_from_settings
 from app.agent.llm import ModelNotConfigured, build_chat_model, count_model_attempt
 from app.agent_api import router as agent_router
 from app.api import router
@@ -28,6 +29,8 @@ async def lifespan(app):
         await run_in_threadpool(svc.start)
         async with AsyncExitStack() as stack:
             app.state.agent_sessions = svc.agent_sessions
+            app.state.agent_knowledge = service_from_settings(settings)
+            stack.push_async_callback(app.state.agent_knowledge.close)
             async def agent_business_app(scope, receive, send):
                 internal_scope = {**scope, "locallife.agent.internal": True}
                 await app(internal_scope, receive, send)

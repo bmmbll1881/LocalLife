@@ -139,6 +139,55 @@ async function plannerUnavailable(page, reportPath, pageErrors) {
   assert.equal(report.rounds[1].recovered, true);
 }
 
+async function memoryAndRestore(browser, page, reportPath) {
+  const checks = [];
+  const phone = "13900000019";
+  let secondDevice;
+  try {
+    await page.getByText("会话与长期记忆", { exact: true }).click();
+    await page.getByLabel("常用店铺类型").fill("美食");
+    await page.getByLabel("偏好预算（元/人）").fill("100");
+    await page.getByLabel("饮食偏好或忌口").fill("不吃花生");
+    await page.getByRole("button", { name: "保存偏好" }).click();
+    await page.getByText("已保存长期偏好。", { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    checks.push("save_profile_and_mobile_width");
+
+    await page.getByText("会话与长期记忆", { exact: true }).click();
+    await page.getByLabel("用餐人数", { exact: true }).fill("2");
+    await page.getByRole("checkbox", { name: "本轮使用长期记忆" }).check();
+    await page.getByRole("button", { name: "查看建议" }).click();
+    await page.getByText("本轮人均预算 ¥100.00", { exact: true }).waitFor();
+    await page.getByText("饮食偏好：不吃花生，商铺适用性待核实", { exact: false }).waitFor();
+    assert.equal(await page.getByLabel("想找的店铺类型").inputValue(), "");
+    checks.push("use_profile_without_promoting_to_explicit_input");
+
+    secondDevice = await browser.newContext({ baseURL: process.argv[2], viewport: { width: 390, height: 844 } });
+    const restored = await secondDevice.newPage();
+    restored.on("pageerror", error => { throw error; });
+    await restored.goto("/decision.html");
+    await login(restored, phone);
+    await restored.getByText("会话与长期记忆", { exact: true }).click();
+    await restored.getByRole("button", { name: "查找会话" }).click();
+    await restored.getByRole("button", { name: /恢复.*1 轮/ }).click();
+    await restored.getByRole("heading", { name: "第 1 轮建议" }).waitFor();
+    assert.equal(await restored.getByLabel("用餐人数", { exact: true }).inputValue(), "2");
+    checks.push("find_and_restore_from_new_browser_context");
+
+    await restored.getByRole("button", { name: "查看保存的记忆" }).click();
+    await restored.getByRole("button", { name: "删除偏好", exact: true }).click();
+    await restored.getByText("已删除这条记忆。", { exact: true }).waitFor();
+    await restored.getByRole("checkbox", { name: "本轮使用长期记忆" }).check();
+    await restored.getByRole("button", { name: "提交调整" }).click();
+    await restored.getByText("请告诉我你的想找的商铺类型或名称。", { exact: true }).waitFor();
+    assert.equal(await restored.getByText("来源：长期偏好", { exact: false }).count(), 0);
+    checks.push("delete_and_continue_without_recalling_profile");
+  } finally {
+    if (secondDevice) await secondDevice.close();
+    fs.writeFileSync(reportPath, JSON.stringify({ checks, passed: checks.length === 4 }, null, 2) + "\n");
+  }
+}
+
 async function main() {
   const browser = await chromium.launch({ channel: process.env.LOCALLIFE_BROWSER_CHANNEL || "msedge" });
   try {
@@ -151,6 +200,22 @@ async function main() {
     if (process.argv[3] === "--planner-unavailable") {
       await plannerUnavailable(page, process.argv[4], pageErrors);
       assert.deepEqual(pageErrors, []);
+      return;
+    }
+    if (process.argv[3] === "--memory") {
+      await memoryAndRestore(browser, page, process.argv[4]);
+      assert.deepEqual(pageErrors, []);
+      return;
+    }
+    if (process.argv[3] === "--youju") {
+      await page.getByLabel("想找的店铺类型").fill("美食");
+      await page.getByLabel("用餐人数", { exact: true }).fill("2");
+      await page.getByLabel("人均预算（元）").fill("100");
+      await page.getByRole("button", { name: "查看建议" }).click();
+      await page.getByText(/知识库原文 · 未经商户核验/).first().waitFor({ timeout: 35000 });
+      await page.getByRole("link", { name: "Fixture review" }).waitFor();
+      assert.deepEqual(pageErrors, []);
+      console.log("Browser passed: cited Youju original chunk and first-party review appear together.");
       return;
     }
     if (process.argv[3]) {

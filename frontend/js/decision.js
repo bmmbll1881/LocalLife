@@ -13,7 +13,7 @@ function fen(value) {
 }
 
 function editable(result) {
-  const conditions = result?.conditions || {};
+  const conditions = result?.explicit_conditions || result?.conditions || {};
   return {
     preference: conditions.preference_text ?? "",
     people: conditions.people ?? "",
@@ -23,6 +23,15 @@ function editable(result) {
     radius: conditions.radius_m ?? "",
     bill: result?.bill_amount_fen == null ? "" : (result.bill_amount_fen / 100).toFixed(2),
     confirmed: result?.conditions_confirmed ?? false,
+  };
+}
+
+function editableProfile(profile = {}) {
+  return {
+    category: profile.category ?? "",
+    budget: profile.budget_per_person_fen == null ? "" : (profile.budget_per_person_fen / 100).toFixed(2),
+    radius: profile.radius_m ?? "",
+    dietary: profile.dietary_preferences ?? "",
   };
 }
 
@@ -40,6 +49,7 @@ async function decisionRequest(path, options = {}, timeout = 35000) {
       location.replace(`/login.html?next=${encodeURIComponent(decisionPage)}`);
       throw new Error("登录已过期，请重新登录。");
     }
+    if (response.status === 204) return null;
     const payload = await response.json().catch((error) => {
       if (controller.signal.aborted) throw error;
       return null;
@@ -75,6 +85,15 @@ new Vue({
     result: null,
     pending: null,
     useModelPlanner: false,
+    useMemory: false,
+    accountBusy: false,
+    accountNotice: "",
+    accountError: "",
+    savedSessions: [],
+    sessionsOffset: null,
+    memories: [],
+    memoriesBefore: null,
+    profileForm: editableProfile(),
     form: editable(null),
   },
   computed: {
@@ -90,8 +109,10 @@ new Vue({
       }
       this.error = "";
       try {
+        const token = sessionStorage.getItem("token");
         const user = await decisionRequest("/api/user/me", {}, 8000);
-        this.owner = user.id;
+        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+        this.owner = `${user.id}:${Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, "0")).join("")}`;
         let cached = null;
         try {
           cached = JSON.parse(sessionStorage.getItem(decisionStorage) || "null");
@@ -99,10 +120,24 @@ new Vue({
           if (!(error instanceof SyntaxError)) throw error;
         }
         if (cached?.owner === this.owner) {
-          this.result = cached.result;
-          this.pending = cached.pending;
-          this.exhausted = cached.exhausted === true;
-          this.form = { ...editable(this.result), ...cached.pending?.form };
+          let restored = null;
+          let expired = false;
+          if (cached.sessionId) {
+            try {
+              const path = `/api/agent/sessions/detail?session_id=${encodeURIComponent(cached.sessionId)}`;
+              restored = (await decisionRequest(path, {}, 8000)).result;
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              expired = true;
+              sessionStorage.removeItem(decisionStorage);
+              this.error = "会话已过期，请开始新会话。";
+            }
+          }
+          this.result = restored;
+          this.pending = expired || !cached.pending?.createdAt || Date.now() - cached.pending.createdAt >= 3600000
+            ? null : cached.pending;
+          this.exhausted = !expired && cached.exhausted === true;
+          this.form = { ...editable(this.result), ...this.pending?.form };
           if (this.pending) this.error = "上次提交的结果待确认，可以重试本轮。";
           if (this.exhausted) this.error = "会话轮次已达上限，请开始新会话。";
         } else {
@@ -115,10 +150,77 @@ new Vue({
     },
     save() {
       sessionStorage.setItem(decisionStorage, JSON.stringify({
-        owner: this.owner, result: this.result, pending: this.pending, exhausted: this.exhausted,
+        owner: this.owner, sessionId: this.result?.session_id, pending: this.pending, exhausted: this.exhausted,
       }));
     },
     yuan(cents) { return `¥${(cents / 100).toFixed(2)}`; },
+    dateTime(value) { return new Date(value).toLocaleString("zh-CN"); },
+    async accountAction(action) {
+      if (this.accountBusy || this.busy) return;
+      this.accountError = "";
+      this.accountNotice = "";
+      this.accountBusy = true;
+      try {
+        await action();
+      } catch (error) {
+        this.accountError = error.message;
+      } finally {
+        this.accountBusy = false;
+      }
+    },
+    loadSessions(more = false) {
+      return this.accountAction(async () => {
+        const offset = more ? this.sessionsOffset : 0;
+        const page = await decisionRequest(`/api/agent/sessions?offset=${offset}`);
+        this.savedSessions = more ? [...this.savedSessions, ...page.items] : page.items;
+        this.sessionsOffset = page.next_offset;
+        if (!this.savedSessions.length) this.accountNotice = "没有可恢复的会话。";
+      });
+    },
+    restoreSession(sessionId) {
+      if (this.pending) return;
+      return this.accountAction(async () => {
+        const { result, conditions, turn_limit: turnLimit } = await decisionRequest(`/api/agent/sessions/detail?session_id=${encodeURIComponent(sessionId)}`);
+        this.result = result;
+        this.form = editable({ ...result, explicit_conditions: conditions });
+        this.exhausted = result.turn_index >= turnLimit;
+        this.error = "";
+        this.save();
+        this.accountNotice = `已恢复第 ${result.turn_index} 轮。`;
+      });
+    },
+    loadMemories(more = false) {
+      return this.accountAction(async () => {
+        const page = await decisionRequest(more ? `/api/agent/memory?before=${this.memoriesBefore}` : "/api/agent/memory");
+        this.memories = more ? [...this.memories, ...page.items] : page.items;
+        this.memoriesBefore = page.next_before;
+        const profile = page.items.find((item) => item.profile);
+        if (!more) this.profileForm = editableProfile(profile?.profile);
+        if (!this.memories.length) this.accountNotice = "还没有保存的记忆。";
+      });
+    },
+    saveProfile() {
+      return this.accountAction(async () => {
+        const { category, budget, radius, dietary } = this.profileForm;
+        const profile = { category: category || null, budget_per_person_fen: fen(budget),
+          radius_m: radius === "" ? null : Number(radius), dietary_preferences: dietary || null };
+        if (Object.values(profile).every((value) => value === null)) throw new Error("至少填写一项长期偏好。");
+        const item = await decisionRequest("/api/agent/memory/profile", {
+          method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile),
+        });
+        this.memories = [item, ...this.memories.filter((memory) => memory.id !== item.id)];
+        this.profileForm = editableProfile(item.profile);
+        this.accountNotice = "已保存长期偏好。";
+      });
+    },
+    removeMemory(item) {
+      return this.accountAction(async () => {
+        await decisionRequest(`/api/agent/memory/${item.id}`, { method: "DELETE" });
+        this.memories = this.memories.filter((memory) => memory.id !== item.id);
+        if (item.profile) this.profileForm = editableProfile();
+        this.accountNotice = "已删除这条记忆。";
+      });
+    },
     voucherStatus(status) {
       return {
         within_window: "本轮评估时在资料标注的有效期内 · 使用资格未核验",
@@ -131,6 +233,10 @@ new Vue({
     citations(shop) {
       const page = this.decision.evidence.find((item) => item.shop_id === shop.shop_id);
       return (page?.items || []).filter((note) => shop.citations.includes(`blog:${note.source_id}`));
+    },
+    knowledgeCitations(shop) {
+      const knowledge = this.decision.evidence.find((item) => item.shop_id === shop.shop_id)?.knowledge;
+      return (knowledge?.citations || []).filter((item) => shop.citations.includes(item.reference));
     },
     vouchers(shop) {
       const page = this.decision.vouchers.find((item) => item.shop_id === shop.shop_id);
@@ -146,7 +252,7 @@ new Vue({
       sessionStorage.removeItem(decisionStorage);
     },
     submit() {
-      if (this.busy || this.pending || this.exhausted) return;
+      if (this.busy || this.accountBusy || this.pending || this.exhausted) return;
       this.error = "";
       try {
         const { preference, people, budget, longitude, latitude, radius, bill, confirmed } = this.form;
@@ -163,9 +269,10 @@ new Vue({
           conditions, conditions_confirmed: confirmed,
           orchestration: this.useModelPlanner ? "model_planner" : "supervisor",
         };
+        if (this.useMemory) body.memory_enabled = true;
         if (this.result) body.session_id = this.result.session_id;
         if (bill !== "") body.bill_amount_fen = fen(bill);
-        const pending = { key: crypto.randomUUID(), body, form: { ...this.form } };
+        const pending = { key: crypto.randomUUID(), body, form: { ...this.form }, createdAt: Date.now() };
         this.pending = pending;
         try {
           this.save();

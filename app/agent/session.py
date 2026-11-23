@@ -17,6 +17,7 @@ from app.agent.category_mapper import SemanticCategoryMapper
 from app.agent.graph import run_decision
 from app.agent.intent import MAX_TEXT, extract_request
 from app.agent.llm import ModelNotConfigured
+from app.agent.memory import Episode, MemoryUse, apply_memory
 from app.agent.planner import ModelPlanner
 from app.agent.run_context import RunBudget, RunLimitExceeded
 from app.agent.schemas import AgentModel, DecisionRequest
@@ -46,6 +47,7 @@ class TurnInput(AgentModel):
     orchestration: Orchestration = "pipeline"
     bill_amount_fen: int | None = _bill_field()
     conditions_confirmed: bool | None = Field(default=None, strict=True)
+    memory_enabled: bool | None = Field(default=None, strict=True, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_input(self):
@@ -91,6 +93,7 @@ class SessionState(AgentModel):
     conditions: DecisionRequest = Field(default_factory=DecisionRequest)
     bill_amount_fen: int | None = _bill_field()
     conditions_confirmed: bool = False
+    confirmed_conditions_fingerprint: str | None = None
     turns: list[TurnRecord] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
@@ -106,6 +109,8 @@ class TurnResult(AgentModel):
     conditions_confirmed: bool
     orchestration: Orchestration
     decision: dict[str, Any]
+    memory: list[MemoryUse] = Field(default_factory=list, exclude_if=lambda value: not value)
+    explicit_conditions: DecisionRequest | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 @dataclass(frozen=True)
@@ -155,7 +160,7 @@ class AgentSession:
         return result.model_copy(deep=True)
 
     async def commit(self, state: SessionState, result: TurnResult,
-                     key: TurnKey | None, *, reset: bool):
+                     key: TurnKey | None, *, reset: bool, episode: Episode | None = None):
         if key is not None:
             self.replays[key.digest] = (key.fingerprint, result.model_copy(deep=True))
         self.state = state
@@ -181,7 +186,7 @@ class SessionTurn(Protocol):
     async def replay(self, key: TurnKey) -> TurnResult | None: ...
 
     async def commit(self, state: SessionState, result: TurnResult,
-                     key: TurnKey | None, *, reset: bool): ...
+                     key: TurnKey | None, *, reset: bool, episode: Episode | None = None): ...
 
 
 class SessionStore(Protocol):
@@ -335,7 +340,13 @@ async def run_turn(
             update = request.conditions
 
         base = DecisionRequest() if request.reset else session.state.conditions
-        next_conditions = merge_conditions(base, update)
+        explicit_conditions = merge_conditions(base, update)
+        next_conditions = explicit_conditions
+        memory_uses = []
+        memory_reader = getattr(session, "memory_context", None) if request.memory_enabled else None
+        if memory_reader is not None:
+            profile, candidates = await memory_reader()
+            next_conditions, memory_uses = apply_memory(explicit_conditions, profile, candidates)
         previous_bill = None if request.reset else session.state.bill_amount_fen
         next_bill = (
             request.bill_amount_fen
@@ -350,7 +361,11 @@ async def run_turn(
             if request.conditions_confirmed is not None
             else previous_confirmed
         )
-        changed = next_conditions != base or next_bill != previous_bill
+        confirmed_fingerprint = sha256(next_conditions.model_dump_json().encode()).hexdigest()
+        previous_fingerprint = None if request.reset else session.state.confirmed_conditions_fingerprint
+        conditions_changed = (confirmed_fingerprint != previous_fingerprint if previous_fingerprint is not None
+                              else next_conditions != base)
+        changed = conditions_changed or next_bill != previous_bill
         if changed and request.conditions_confirmed is not True:
             next_confirmed = False
 
@@ -388,7 +403,7 @@ async def run_turn(
         index = 1 if request.reset else len(session.state.turns) + 1
         record = TurnRecord(
             turn_index=index, user_text=request.text,
-            conditions=next_conditions.model_copy(deep=True),
+            conditions=explicit_conditions.model_copy(deep=True),
             bill_amount_fen=next_bill,
             conditions_confirmed=next_confirmed,
             orchestration=request.orchestration,
@@ -407,13 +422,22 @@ async def run_turn(
             conditions_confirmed=next_confirmed,
             orchestration=request.orchestration,
             decision=decision,
+            memory=memory_uses,
+            explicit_conditions=explicit_conditions if next_conditions != explicit_conditions else None,
         )
         next_state = session.state.model_copy(update={
-            "conditions": next_conditions.model_copy(deep=True),
+            "conditions": explicit_conditions.model_copy(deep=True),
             "bill_amount_fen": next_bill,
             "conditions_confirmed": next_confirmed,
+            "confirmed_conditions_fingerprint": confirmed_fingerprint if next_confirmed else None,
             "turns": new_turns,
             "updated_at": now,
         })
-        await session.commit(next_state, result, key, reset=request.reset)
+        episode = None
+        if memory_reader is not None and status == "completed" and next_conditions == explicit_conditions:
+            episode = Episode.from_conditions(explicit_conditions, base, record.suggestion_count)
+        if episode is None:
+            await session.commit(next_state, result, key, reset=request.reset)
+        else:
+            await session.commit(next_state, result, key, reset=request.reset, episode=episode)
         return result

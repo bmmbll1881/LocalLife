@@ -64,6 +64,11 @@ _BANNED = (
     "至少", "最多", "多于", "少于", "多", "余",
 )
 _CLAUSE_SPLIT = re.compile(r"[，。；、,.;!?！？\n]")
+_EXPLICIT_LOOKUP = re.compile(
+    rf"\s*(?:(?:我们)?\s*{_NUM}\s*(?:个人|人|位)\s*)?(?:想找|想看看|想去|请按店名查找)"
+    r"\s*(?P<keyword>[^\W_]{2,20})\s*",
+)
+_AMBIGUOUS_LOOKUP = re.compile(r"随便|任意|什么|哪里|有哪些|一家|一点|附近|不|或者|还是|和|与|或")
 _CN_DIGITS = {
     "零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
     "五": 5, "六": 6, "七": 7, "八": 8, "九": 9,
@@ -134,6 +139,18 @@ def _clause_at(text: str, snippet: str, index: int) -> str:
     return left + snippet + right
 
 
+def _explicit_search_keyword(text: str, preference: str) -> str:
+    """Recover an omitted keyword only in a single explicit lookup clause."""
+    matches = [match for clause in _CLAUSE_SPLIT.split(text)
+               if (match := _EXPLICIT_LOOKUP.fullmatch(clause)) is not None]
+    if len(matches) != 1:
+        return ""
+    keyword = matches[0]["keyword"]
+    if keyword not in preference or _AMBIGUOUS_LOOKUP.search(keyword):
+        return ""
+    return keyword
+
+
 def _validate_grounding(field: str, value: int | None, fragment: str | None, text: str) -> None:
     if value is None:
         return
@@ -191,13 +208,16 @@ async def extract_request(text, *, model, location=None) -> DecisionRequest:
     _validate_grounding("budget", extracted.budget_per_person_yuan, extracted.budget_text, text)
     _validate_grounding("radius", extracted.radius_m, extracted.radius_text, text)
     yuan = extracted.budget_per_person_yuan
+    keyword = extracted.search_keyword
+    if keyword is None and extracted.preference_text is not None:
+        keyword = _explicit_search_keyword(text, extracted.preference_text)
     try:
         return DecisionRequest(
             people=extracted.people,
             budget_per_person_fen=None if yuan is None else yuan * 100,
             radius_m=extracted.radius_m,
             preference_text=extracted.preference_text,
-            search_keyword=(extracted.search_keyword or "") if extracted.preference_text is not None else None,
+            search_keyword=keyword,
             **coordinates,
         )
     except ValidationError:

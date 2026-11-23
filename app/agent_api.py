@@ -1,11 +1,12 @@
 import asyncio
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Request, Response
 
 from app.agent.business_client import BusinessAPIClient
 from app.agent.intent import IntentError
 from app.agent.llm import ModelNotConfigured, ModelUsage, current_model_usage
+from app.agent.memory import MemoryProfile
 from app.agent.run_context import RunLimitExceeded
 from app.agent.schemas import AgentModel
 from app.agent.session import (
@@ -21,6 +22,48 @@ router = APIRouter(prefix="/api/agent", tags=["Agent"])
 class TurnResponse(AgentModel):
     success: Literal[True] = True
     data: TurnResult
+
+
+async def _account_data(request, user, operation, *args):
+    try:
+        store = request.app.state.agent_sessions
+        return await getattr(store, operation)(user["id"], request.state.auth_epoch, *args)
+    except SessionConflict as error:
+        raise HTTPException(409, error.message) from None
+
+
+@router.get("/memory")
+async def list_memory(request: Request, before: Annotated[int | None, Query(gt=0, le=2**64 - 1)] = None,
+                      user=Depends(required_user)):
+    return {"success": True, "data": await _account_data(request, user, "list_memory", before)}
+
+
+@router.put("/memory/profile")
+async def save_profile(profile: MemoryProfile, request: Request, user=Depends(required_user)):
+    return {"success": True, "data": await _account_data(request, user, "save_profile", profile)}
+
+
+@router.delete("/memory/{memory_id}", status_code=204)
+async def delete_memory(memory_id: Annotated[int, Path(gt=0, le=2**64 - 1)], request: Request,
+                        user=Depends(required_user)):
+    if not await _account_data(request, user, "delete_memory", memory_id):
+        raise HTTPException(404, "记忆不存在或已过期。")
+    return Response(status_code=204)
+
+
+@router.get("/sessions")
+async def list_sessions(request: Request, offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
+                        user=Depends(required_user)):
+    return {"success": True, "data": await _account_data(request, user, "list_sessions", offset)}
+
+
+@router.get("/sessions/detail")
+async def session_detail(request: Request, session_id: Annotated[str, Query(min_length=1, max_length=64)],
+                         user=Depends(required_user)):
+    data = await _account_data(request, user, "session_result", session_id)
+    if data is None:
+        raise HTTPException(404, "会话不存在或已过期。")
+    return {"success": True, "data": data}
 
 
 @router.post("/turn", response_model=TurnResponse)
@@ -42,7 +85,8 @@ async def turn(
     context_token = current_model_usage.set(usage)
     try:
         turn_request = TurnRequest(user_id=user["id"], **body.model_dump())
-        client = BusinessAPIClient(state.agent_http, token=authorization_token(request))
+        client = BusinessAPIClient(state.agent_http, token=authorization_token(request),
+                                   knowledge=getattr(state, "agent_knowledge", None))
         result = await run_turn(
             state.agent_sessions, client, turn_request, model=state.agent_model, trace=trace,
             idempotency_key=idempotency_key,

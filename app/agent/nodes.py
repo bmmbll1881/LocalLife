@@ -237,12 +237,11 @@ def _suggestions(candidates, evidence, vouchers, expenses) -> list[Suggestion]:
         evidence_page = evidence.get(shop_id, {})
         voucher_page = vouchers.get(shop_id, {})
         expense = expenses.get(shop_id)
-        citations = [
-            f"blog:{item['source_id']}" for item in evidence_page.get("items", [])
-        ]
+        citations = _evidence_references(evidence_page)
         limitations = [
             "用户笔记和优惠资格均未经商户核验。",
             *evidence_page.get("limitations", []),
+            *evidence_page.get("knowledge", {}).get("limitations", []),
             *voucher_page.get("limitations", []),
         ]
         if not citations:
@@ -265,6 +264,12 @@ def _suggestions(candidates, evidence, vouchers, expenses) -> list[Suggestion]:
     return suggestions
 
 
+def _evidence_references(page):
+    return [f"blog:{item['source_id']}" for item in page.get("items", [])] + [
+        item["reference"] for item in page.get("knowledge", {}).get("citations", [])
+    ]
+
+
 async def verify(state: DecisionState, context: AgentContext) -> dict:
     candidates = state.get("candidates", [])
     evidence = {page["shop_id"]: page for page in state.get("evidence", [])}
@@ -276,9 +281,7 @@ async def verify(state: DecisionState, context: AgentContext) -> dict:
     suggestions, errors = [], []
     for draft in drafts:
         shop_id = draft["shop_id"]
-        references = {
-            f"blog:{item['source_id']}" for item in evidence.get(shop_id, {}).get("items", [])
-        }
+        references = set(_evidence_references(evidence.get(shop_id, {})))
         voucher_ids = {
             item["voucher_id"] for item in vouchers.get(shop_id, {}).get("items", [])
         }

@@ -60,16 +60,22 @@ async def _execute(operation):
     }
 
 
-def build_tools(client: BusinessAPIClient) -> list[StructuredTool]:
+def build_tools(client: BusinessAPIClient, *, remaining=None) -> list[StructuredTool]:
     """用服务端提供的客户端创建工具，不接收模型提供的身份。"""
 
     async def get_shop_evidence(
         shop_id: int,
         current: int = 1,
     ) -> dict:
-        return await _execute(
+        result = await _execute(
             client.get_shop_evidence(shop_id, current=current)
         )
+        knowledge = getattr(client, "knowledge", None)
+        if result["success"] and current == 1 and knowledge is not None and knowledge.available:
+            available_seconds = max(0, remaining() - 5) if remaining is not None else None
+            evidence = await knowledge.search(shop_id, available_seconds=available_seconds)
+            result["data"]["knowledge"] = evidence.model_dump(mode="json", exclude_none=True)
+        return result
 
     async def search_shops(
         keyword: str,

@@ -51,7 +51,7 @@ class AgentContext:
         trace: TurnTrace | None = None,
     ):
         self.tools: dict[str, StructuredTool] = {
-            tool.name: tool for tool in build_tools(client)
+            tool.name: tool for tool in build_tools(client, remaining=self.check_time)
         }
         self.allowed_tools = READ_ONLY_TOOLS & allowed_tools
         self.trace = trace

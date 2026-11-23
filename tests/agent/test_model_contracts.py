@@ -100,6 +100,20 @@ def test_only_preference_leaves_unknown_fields_empty():
     assert (request.longitude, request.latitude) == (None, None)
 
 
+@pytest.mark.parametrize(("text", "preference", "keyword"), [
+    ("两个人想找美食，人均预算100元。", "想找美食", "美食"),
+    ("两个人想找美食，人均预算100元。", "美食", "美食"),
+    ("两个人不想找美食。", "美食", ""),
+    ("想找美食，想去休闲。", "美食", ""),
+    ("想找美食或者火锅。", "想找美食或者火锅", ""),
+])
+def test_explicit_literal_lookup_recovers_only_missing_grounded_keyword(text, preference, keyword):
+    model = FakeListChatModel(responses=[json.dumps({"preference_text": preference}, ensure_ascii=False)])
+    request = asyncio.run(extract_request(text, model=model))
+    assert request.preference_text == preference
+    assert request.search_keyword == keyword
+
+
 def test_location_is_sent_and_mapped_as_a_pair():
     model = FakeListChatModel(responses=["{}"])
     with patch.object(FakeListChatModel, "ainvoke", wraps=model.ainvoke) as invoke:
