@@ -2,14 +2,14 @@
   "check": "agent_eval",
   "suite": "golden",
   "result": "passed",
-  "started_at": "2026-11-21T12:33:49.040898+00:00",
-  "finished_at": "2026-11-21T12:33:52.740318+00:00",
-  "elapsed_seconds": 3.696919,
+  "started_at": "2026-12-02T06:38:33.055745+00:00",
+  "finished_at": "2026-12-02T06:38:36.229650+00:00",
+  "elapsed_seconds": 3.171806,
   "dataset": {
     "suite": "golden",
     "version": "1.0.0",
     "cases_module": "scripts.agent_eval_cases",
-    "cases_module_sha256": "291a6d56c8052c2e9e417a13a642e003bd197235635c31a59dc25bdcc075dfcb",
+    "cases_module_sha256": "f074cc1471fc1f0569ceb2db86280c3a977fa0485657bad6cd9e2d67e8681a9b",
     "hash_text_newlines": "LF for .py and .json",
     "fixtures": [
       {
@@ -28,7 +28,7 @@
         "source": "FIXTURE_FILES",
         "kind": "file",
         "path": "tests/conftest.py",
-        "sha256": "51253cc6aab64bb575c89ef5ad6345f5b2fdae3fb07f9fbddd76999637fdcfee"
+        "sha256": "92006cfe4a5a7de0949a885831b3fe4eff862093d1f2bba8c10914aa801289d6"
       },
       {
         "source": "FIXTURE_FILES",
@@ -48,9 +48,9 @@
     {
       "case_id": "budget_100_to_50.pipeline",
       "status": "passed",
-      "elapsed_seconds": 0.152981,
+      "elapsed_seconds": 0.131079,
       "metrics": {
-        "tool_calls": 16,
+        "tool_calls": 13,
         "tokens": 0,
         "cost": 0,
         "citation_checks": 10,
@@ -61,9 +61,9 @@
     {
       "case_id": "budget_100_to_50.supervisor",
       "status": "passed",
-      "elapsed_seconds": 0.047702,
+      "elapsed_seconds": 0.050694,
       "metrics": {
-        "tool_calls": 16,
+        "tool_calls": 13,
         "tokens": 0,
         "cost": 0,
         "citation_checks": 10,
@@ -74,9 +74,9 @@
     {
       "case_id": "exact_budget.pipeline",
       "status": "passed",
-      "elapsed_seconds": 0.040204,
+      "elapsed_seconds": 0.061944,
       "metrics": {
-        "tool_calls": 8,
+        "tool_calls": 7,
         "tokens": 0,
         "cost": 0
       },
@@ -85,9 +85,9 @@
     {
       "case_id": "exact_budget.supervisor",
       "status": "passed",
-      "elapsed_seconds": 0.03055,
+      "elapsed_seconds": 0.0236,
       "metrics": {
-        "tool_calls": 8,
+        "tool_calls": 7,
         "tokens": 0,
         "cost": 0
       },
@@ -96,7 +96,7 @@
     {
       "case_id": "explicit_zero.pipeline",
       "status": "passed",
-      "elapsed_seconds": 0.032082,
+      "elapsed_seconds": 0.044583,
       "metrics": {
         "tool_calls": 4,
         "tokens": 0,
@@ -107,7 +107,7 @@
     {
       "case_id": "explicit_zero.supervisor",
       "status": "passed",
-      "elapsed_seconds": 0.023321,
+      "elapsed_seconds": 0.021671,
       "metrics": {
         "tool_calls": 4,
         "tokens": 0,
@@ -118,7 +118,7 @@
     {
       "case_id": "no_budget.pipeline",
       "status": "passed",
-      "elapsed_seconds": 0.035476,
+      "elapsed_seconds": 0.033819,
       "metrics": {
         "tool_calls": 8,
         "tokens": 0,
@@ -129,7 +129,7 @@
     {
       "case_id": "no_budget.supervisor",
       "status": "passed",
-      "elapsed_seconds": 0.029016,
+      "elapsed_seconds": 0.025931,
       "metrics": {
         "tool_calls": 8,
         "tokens": 0,
@@ -140,7 +140,7 @@
     {
       "case_id": "missing_input.pipeline",
       "status": "passed",
-      "elapsed_seconds": 0.020124,
+      "elapsed_seconds": 0.017223,
       "metrics": {
         "tool_calls": 0,
         "tokens": 0,
@@ -151,7 +151,7 @@
     {
       "case_id": "missing_input.supervisor",
       "status": "passed",
-      "elapsed_seconds": 0.020987,
+      "elapsed_seconds": 0.013087,
       "metrics": {
         "tool_calls": 0,
         "tokens": 0,
@@ -162,7 +162,7 @@
     {
       "case_id": "ambiguous_category.pipeline",
       "status": "passed",
-      "elapsed_seconds": 0.021666,
+      "elapsed_seconds": 0.019874,
       "metrics": {
         "tool_calls": 1,
         "tokens": 0,
@@ -173,7 +173,7 @@
     {
       "case_id": "ambiguous_category.supervisor",
       "status": "passed",
-      "elapsed_seconds": 0.018591,
+      "elapsed_seconds": 0.014672,
       "metrics": {
         "tool_calls": 1,
         "tokens": 0,
@@ -184,7 +184,7 @@
     {
       "case_id": "empty_search.pipeline",
       "status": "passed",
-      "elapsed_seconds": 0.025252,
+      "elapsed_seconds": 0.021592,
       "metrics": {
         "tool_calls": 2,
         "tokens": 0,
@@ -195,7 +195,7 @@
     {
       "case_id": "empty_search.supervisor",
       "status": "passed",
-      "elapsed_seconds": 0.019519,
+      "elapsed_seconds": 0.016721,
       "metrics": {
         "tool_calls": 2,
         "tokens": 0,
@@ -206,7 +206,7 @@
     {
       "case_id": "missing_radius.pipeline",
       "status": "passed",
-      "elapsed_seconds": 0.022672,
+      "elapsed_seconds": 0.020459,
       "metrics": {
         "tool_calls": 1,
         "tokens": 0,
@@ -217,7 +217,7 @@
     {
       "case_id": "missing_radius.supervisor",
       "status": "passed",
-      "elapsed_seconds": 0.015339,
+      "elapsed_seconds": 0.014854,
       "metrics": {
         "tool_calls": 1,
         "tokens": 0,
@@ -228,7 +228,7 @@
     {
       "case_id": "geo_budget_order.pipeline",
       "status": "passed",
-      "elapsed_seconds": 0.04335,
+      "elapsed_seconds": 0.028985,
       "metrics": {
         "tool_calls": 6,
         "tokens": 0,
@@ -239,7 +239,7 @@
     {
       "case_id": "geo_budget_order.supervisor",
       "status": "passed",
-      "elapsed_seconds": 0.024211,
+      "elapsed_seconds": 0.021486,
       "metrics": {
         "tool_calls": 6,
         "tokens": 0,
@@ -250,7 +250,7 @@
     {
       "case_id": "note_citations.pipeline",
       "status": "passed",
-      "elapsed_seconds": 0.035566,
+      "elapsed_seconds": 0.030149,
       "metrics": {
         "tool_calls": 8,
         "tokens": 0,
@@ -262,7 +262,7 @@
     {
       "case_id": "note_citations.supervisor",
       "status": "passed",
-      "elapsed_seconds": 0.027743,
+      "elapsed_seconds": 0.023338,
       "metrics": {
         "tool_calls": 8,
         "tokens": 0,
@@ -274,7 +274,7 @@
     {
       "case_id": "voucher_source.pipeline",
       "status": "passed",
-      "elapsed_seconds": 0.038991,
+      "elapsed_seconds": 0.033345,
       "metrics": {
         "tool_calls": 8,
         "tokens": 0,
@@ -286,7 +286,7 @@
     {
       "case_id": "voucher_source.supervisor",
       "status": "passed",
-      "elapsed_seconds": 0.024478,
+      "elapsed_seconds": 0.036488,
       "metrics": {
         "tool_calls": 8,
         "tokens": 0,
@@ -298,7 +298,7 @@
     {
       "case_id": "unconfirmed_bill.pipeline",
       "status": "passed",
-      "elapsed_seconds": 0.07058,
+      "elapsed_seconds": 0.037992,
       "metrics": {
         "tool_calls": 10,
         "tokens": 0,
@@ -310,7 +310,7 @@
     {
       "case_id": "unconfirmed_bill.supervisor",
       "status": "passed",
-      "elapsed_seconds": 0.033131,
+      "elapsed_seconds": 0.045272,
       "metrics": {
         "tool_calls": 10,
         "tokens": 0,
@@ -322,7 +322,7 @@
     {
       "case_id": "confirmed_bill.pipeline",
       "status": "passed",
-      "elapsed_seconds": 0.055846,
+      "elapsed_seconds": 0.033367,
       "metrics": {
         "tool_calls": 10,
         "tokens": 0,
@@ -334,7 +334,7 @@
     {
       "case_id": "confirmed_bill.supervisor",
       "status": "passed",
-      "elapsed_seconds": 0.046078,
+      "elapsed_seconds": 0.028984,
       "metrics": {
         "tool_calls": 10,
         "tokens": 0,
@@ -346,9 +346,9 @@
     {
       "case_id": "expired_voucher.pipeline",
       "status": "passed",
-      "elapsed_seconds": 0.035116,
+      "elapsed_seconds": 0.024737,
       "metrics": {
-        "tool_calls": 5,
+        "tool_calls": 4,
         "tokens": 0,
         "cost": 0,
         "amount_checks": 1
@@ -358,9 +358,9 @@
     {
       "case_id": "expired_voucher.supervisor",
       "status": "passed",
-      "elapsed_seconds": 0.026469,
+      "elapsed_seconds": 0.019064,
       "metrics": {
-        "tool_calls": 5,
+        "tool_calls": 4,
         "tokens": 0,
         "cost": 0,
         "amount_checks": 1
@@ -370,7 +370,7 @@
     {
       "case_id": "carry_and_reset.pipeline",
       "status": "passed",
-      "elapsed_seconds": 0.107843,
+      "elapsed_seconds": 0.098851,
       "metrics": {
         "tool_calls": 30,
         "tokens": 0,
@@ -382,7 +382,7 @@
     {
       "case_id": "carry_and_reset.supervisor",
       "status": "passed",
-      "elapsed_seconds": 0.111162,
+      "elapsed_seconds": 0.070154,
       "metrics": {
         "tool_calls": 30,
         "tokens": 0,
@@ -393,11 +393,11 @@
     }
   ],
   "metrics": {
-    "elapsed_seconds": 3.696919,
+    "elapsed_seconds": 3.171806,
     "latency_seconds": {
-      "p50": 0.03055,
-      "p95": 0.111162,
-      "max": 0.152981
+      "p50": 0.025931,
+      "p95": 0.098851,
+      "max": 0.131079
     },
     "numeric": {
       "amount_checks": 14,
@@ -405,10 +405,10 @@
       "citation_checks": 26,
       "cost": 0,
       "tokens": 0,
-      "tool_calls": 234
+      "tool_calls": 224
     },
     "tool_calls": {
-      "value": 234,
+      "value": 224,
       "status": "measured",
       "cases_reported": 30,
       "metric_key": "tool_calls"

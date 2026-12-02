@@ -2,21 +2,21 @@
   "check": "agent_eval",
   "suite": "recovery",
   "result": "passed",
-  "started_at": "2026-11-21T13:31:56.478346+00:00",
-  "finished_at": "2026-11-21T13:33:26.614952+00:00",
-  "elapsed_seconds": 90.135021,
+  "started_at": "2026-12-02T06:38:42.677969+00:00",
+  "finished_at": "2026-12-02T06:39:59.685795+00:00",
+  "elapsed_seconds": 77.006807,
   "dataset": {
     "suite": "recovery",
     "version": "1.0.0",
     "cases_module": "scripts.agent_recovery_cases",
-    "cases_module_sha256": "48d7d97a88f76e00b91203af8f64873c779c71fc30a59ea466c64cd51309a2ae",
+    "cases_module_sha256": "6e77c1dd876846ca39bfe8ff022198a1cf9c6472d25f8ced3e101bd3d589703f",
     "hash_text_newlines": "LF for .py and .json",
     "fixtures": [
       {
         "source": "FIXTURE_FILES",
         "kind": "file",
         "path": "scripts/agent_recovery_server.py",
-        "sha256": "f9d50fef54f62780986f26d3a8b5712362fcda0c81d0327015a36de5113b27bf"
+        "sha256": "6ce9360918722abdb10d4a9c67a1d7c634bfb65537a48e108803daa8b2ea34ed"
       }
     ]
   },
@@ -30,10 +30,10 @@
     {
       "case_id": "success_snapshot.pipeline",
       "status": "passed",
-      "elapsed_seconds": 3.496941,
+      "elapsed_seconds": 3.134991,
       "metrics": {
-        "tool_calls": 8,
-        "turn_seconds": 0.140468,
+        "tool_calls": 7,
+        "turn_seconds": 0.127481,
         "server_starts": 1,
         "session_rows": 1,
         "turn_rows": 1,
@@ -45,10 +45,10 @@
     {
       "case_id": "success_snapshot.supervisor",
       "status": "passed",
-      "elapsed_seconds": 3.312735,
+      "elapsed_seconds": 3.020158,
       "metrics": {
-        "tool_calls": 8,
-        "turn_seconds": 0.137738,
+        "tool_calls": 7,
+        "turn_seconds": 0.133233,
         "server_starts": 1,
         "session_rows": 1,
         "turn_rows": 1,
@@ -60,9 +60,9 @@
     {
       "case_id": "restart_continuation.pipeline",
       "status": "passed",
-      "elapsed_seconds": 6.958138,
+      "elapsed_seconds": 6.164405,
       "metrics": {
-        "tool_calls": 16,
+        "tool_calls": 14,
         "server_starts": 2,
         "restarts": 1,
         "session_rows": 1,
@@ -75,9 +75,9 @@
     {
       "case_id": "restart_continuation.supervisor",
       "status": "passed",
-      "elapsed_seconds": 6.759985,
+      "elapsed_seconds": 6.15006,
       "metrics": {
-        "tool_calls": 16,
+        "tool_calls": 14,
         "server_starts": 2,
         "restarts": 1,
         "session_rows": 1,
@@ -90,9 +90,9 @@
     {
       "case_id": "inflight_kill_no_partial.pipeline",
       "status": "passed",
-      "elapsed_seconds": 7.183204,
+      "elapsed_seconds": 5.543151,
       "metrics": {
-        "tool_calls": 8,
+        "tool_calls": 7,
         "killed_turn_tool_attempts": 5,
         "server_starts": 2,
         "killed_requests": 1,
@@ -106,9 +106,9 @@
     {
       "case_id": "inflight_kill_no_partial.supervisor",
       "status": "passed",
-      "elapsed_seconds": 6.357231,
+      "elapsed_seconds": 5.712787,
       "metrics": {
-        "tool_calls": 8,
+        "tool_calls": 7,
         "killed_turn_tool_attempts": 5,
         "server_starts": 2,
         "killed_requests": 1,
@@ -122,9 +122,9 @@
     {
       "case_id": "whole_round_retry.pipeline",
       "status": "passed",
-      "elapsed_seconds": 6.618223,
+      "elapsed_seconds": 5.90606,
       "metrics": {
-        "tool_calls": 16,
+        "tool_calls": 14,
         "killed_turn_tool_attempts": 5,
         "server_starts": 2,
         "killed_requests": 1,
@@ -138,9 +138,9 @@
     {
       "case_id": "whole_round_retry.supervisor",
       "status": "passed",
-      "elapsed_seconds": 6.643525,
+      "elapsed_seconds": 5.793423,
       "metrics": {
-        "tool_calls": 16,
+        "tool_calls": 14,
         "killed_turn_tool_attempts": 5,
         "server_starts": 2,
         "killed_requests": 1,
@@ -154,9 +154,9 @@
     {
       "case_id": "other_user_same_session.pipeline",
       "status": "passed",
-      "elapsed_seconds": 3.564042,
+      "elapsed_seconds": 2.984877,
       "metrics": {
-        "tool_calls": 16,
+        "tool_calls": 14,
         "session_users": 2,
         "turn_rows": 3,
         "tokens": 0,
@@ -167,9 +167,9 @@
     {
       "case_id": "other_user_same_session.supervisor",
       "status": "passed",
-      "elapsed_seconds": 3.91227,
+      "elapsed_seconds": 2.993071,
       "metrics": {
-        "tool_calls": 16,
+        "tool_calls": 14,
         "session_users": 2,
         "turn_rows": 3,
         "tokens": 0,
@@ -180,9 +180,9 @@
     {
       "case_id": "concurrent_same_session_conflict.pipeline",
       "status": "passed",
-      "elapsed_seconds": 6.68405,
+      "elapsed_seconds": 6.077667,
       "metrics": {
-        "tool_calls": 16,
+        "tool_calls": 14,
         "conflicts": 1,
         "server_starts": 2,
         "turn_rows": 2,
@@ -194,9 +194,9 @@
     {
       "case_id": "concurrent_same_session_conflict.supervisor",
       "status": "passed",
-      "elapsed_seconds": 6.327846,
+      "elapsed_seconds": 5.361551,
       "metrics": {
-        "tool_calls": 16,
+        "tool_calls": 14,
         "conflicts": 1,
         "server_starts": 2,
         "turn_rows": 2,
@@ -208,9 +208,9 @@
     {
       "case_id": "idempotent_replay_zero_tools.pipeline",
       "status": "passed",
-      "elapsed_seconds": 7.093381,
+      "elapsed_seconds": 5.719713,
       "metrics": {
-        "tool_calls": 8,
+        "tool_calls": 7,
         "replay_tool_delta": 0,
         "replayed_turns": 1,
         "turn_rows": 1,
@@ -222,9 +222,9 @@
     {
       "case_id": "idempotent_replay_zero_tools.supervisor",
       "status": "passed",
-      "elapsed_seconds": 6.802249,
+      "elapsed_seconds": 5.930684,
       "metrics": {
-        "tool_calls": 8,
+        "tool_calls": 7,
         "replay_tool_delta": 0,
         "replayed_turns": 1,
         "turn_rows": 1,
@@ -236,9 +236,9 @@
     {
       "case_id": "idempotency_key_reuse_conflict.pipeline",
       "status": "passed",
-      "elapsed_seconds": 3.646858,
+      "elapsed_seconds": 3.030903,
       "metrics": {
-        "tool_calls": 8,
+        "tool_calls": 7,
         "conflicts": 1,
         "turn_rows": 1,
         "tokens": 0,
@@ -249,9 +249,9 @@
     {
       "case_id": "idempotency_key_reuse_conflict.supervisor",
       "status": "passed",
-      "elapsed_seconds": 4.19189,
+      "elapsed_seconds": 3.027829,
       "metrics": {
-        "tool_calls": 8,
+        "tool_calls": 7,
         "conflicts": 1,
         "turn_rows": 1,
         "tokens": 0,
@@ -261,11 +261,11 @@
     }
   ],
   "metrics": {
-    "elapsed_seconds": 90.135021,
+    "elapsed_seconds": 77.006807,
     "latency_seconds": {
-      "p50": 6.357231,
-      "p95": 7.183204,
-      "max": 7.183204
+      "p50": 5.543151,
+      "p95": 6.164405,
+      "max": 6.164405
     },
     "numeric": {
       "conflicts": 4,
@@ -280,12 +280,12 @@
       "session_rows": 4,
       "session_users": 4,
       "tokens": 0,
-      "tool_calls": 192,
+      "tool_calls": 168,
       "turn_rows": 26,
-      "turn_seconds": 0.278206
+      "turn_seconds": 0.260714
     },
     "tool_calls": {
-      "value": 192,
+      "value": 168,
       "status": "measured",
       "cases_reported": 16,
       "metric_key": "tool_calls"

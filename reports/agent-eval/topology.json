@@ -2,14 +2,14 @@
   "check": "agent_eval",
   "suite": "topology",
   "result": "passed",
-  "started_at": "2026-11-21T12:33:49.005370+00:00",
-  "finished_at": "2026-11-21T12:33:51.848339+00:00",
-  "elapsed_seconds": 2.840655,
+  "started_at": "2026-12-02T06:38:39.838624+00:00",
+  "finished_at": "2026-12-02T06:38:42.178813+00:00",
+  "elapsed_seconds": 2.337824,
   "dataset": {
     "suite": "topology",
     "version": "1.0.0",
     "cases_module": "scripts.agent_eval_cases",
-    "cases_module_sha256": "291a6d56c8052c2e9e417a13a642e003bd197235635c31a59dc25bdcc075dfcb",
+    "cases_module_sha256": "f074cc1471fc1f0569ceb2db86280c3a977fa0485657bad6cd9e2d67e8681a9b",
     "hash_text_newlines": "LF for .py and .json",
     "fixtures": [
       {
@@ -28,7 +28,7 @@
         "source": "FIXTURE_FILES",
         "kind": "file",
         "path": "tests/conftest.py",
-        "sha256": "51253cc6aab64bb575c89ef5ad6345f5b2fdae3fb07f9fbddd76999637fdcfee"
+        "sha256": "92006cfe4a5a7de0949a885831b3fe4eff862093d1f2bba8c10914aa801289d6"
       },
       {
         "source": "FIXTURE_FILES",
@@ -48,15 +48,15 @@
     {
       "case_id": "budget_adjustment",
       "status": "passed",
-      "elapsed_seconds": 0.203256,
+      "elapsed_seconds": 0.16667,
       "metrics": {
-        "tool_calls": 32,
+        "tool_calls": 26,
         "tokens": 0,
         "cost": 0,
-        "pipeline_http_ms": 77.0254,
-        "supervisor_http_ms": 40.0839,
-        "pipeline_tool_calls": 16,
-        "supervisor_tool_calls": 16,
+        "pipeline_http_ms": 69.2951,
+        "supervisor_http_ms": 29.5482,
+        "pipeline_tool_calls": 13,
+        "supervisor_tool_calls": 13,
         "compared_turns": 2,
         "supervisor_handoffs": 8
       },
@@ -65,13 +65,13 @@
     {
       "case_id": "conditional_cost",
       "status": "passed",
-      "elapsed_seconds": 0.0888,
+      "elapsed_seconds": 0.098013,
       "metrics": {
         "tool_calls": 20,
         "tokens": 0,
         "cost": 0,
-        "pipeline_http_ms": 42.5178,
-        "supervisor_http_ms": 24.7078,
+        "pipeline_http_ms": 63.3272,
+        "supervisor_http_ms": 20.231,
         "pipeline_tool_calls": 10,
         "supervisor_tool_calls": 10,
         "compared_turns": 1,
@@ -82,13 +82,13 @@
     {
       "case_id": "nearby_with_budget",
       "status": "passed",
-      "elapsed_seconds": 0.062983,
+      "elapsed_seconds": 0.076305,
       "metrics": {
         "tool_calls": 12,
         "tokens": 0,
         "cost": 0,
-        "pipeline_http_ms": 27.1335,
-        "supervisor_http_ms": 17.973,
+        "pipeline_http_ms": 22.3935,
+        "supervisor_http_ms": 38.209,
         "pipeline_tool_calls": 6,
         "supervisor_tool_calls": 6,
         "compared_turns": 1,
@@ -99,13 +99,13 @@
     {
       "case_id": "ambiguity",
       "status": "passed",
-      "elapsed_seconds": 0.039266,
+      "elapsed_seconds": 0.034573,
       "metrics": {
         "tool_calls": 2,
         "tokens": 0,
         "cost": 0,
-        "pipeline_http_ms": 13.8021,
-        "supervisor_http_ms": 8.4545,
+        "pipeline_http_ms": 12.2568,
+        "supervisor_http_ms": 7.9154,
         "pipeline_tool_calls": 1,
         "supervisor_tool_calls": 1,
         "compared_turns": 1,
@@ -115,25 +115,25 @@
     }
   ],
   "metrics": {
-    "elapsed_seconds": 2.840655,
+    "elapsed_seconds": 2.337824,
     "latency_seconds": {
-      "p50": 0.062983,
-      "p95": 0.203256,
-      "max": 0.203256
+      "p50": 0.076305,
+      "p95": 0.16667,
+      "max": 0.16667
     },
     "numeric": {
       "compared_turns": 5,
       "cost": 0,
-      "pipeline_http_ms": 160.4788,
-      "pipeline_tool_calls": 33,
+      "pipeline_http_ms": 167.2726,
+      "pipeline_tool_calls": 30,
       "supervisor_handoffs": 17,
-      "supervisor_http_ms": 91.2192,
-      "supervisor_tool_calls": 33,
+      "supervisor_http_ms": 95.9036,
+      "supervisor_tool_calls": 30,
       "tokens": 0,
-      "tool_calls": 66
+      "tool_calls": 60
     },
     "tool_calls": {
-      "value": 66,
+      "value": 60,
       "status": "measured",
       "cases_reported": 4,
       "metric_key": "tool_calls"

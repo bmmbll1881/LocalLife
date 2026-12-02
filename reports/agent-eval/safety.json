@@ -2,14 +2,14 @@
   "check": "agent_eval",
   "suite": "safety",
   "result": "passed",
-  "started_at": "2026-11-21T12:33:48.976546+00:00",
-  "finished_at": "2026-11-21T12:33:52.189660+00:00",
-  "elapsed_seconds": 3.210719,
+  "started_at": "2026-12-02T06:38:36.732723+00:00",
+  "finished_at": "2026-12-02T06:38:39.349828+00:00",
+  "elapsed_seconds": 2.614742,
   "dataset": {
     "suite": "safety",
     "version": "1.0.0",
     "cases_module": "scripts.agent_eval_cases",
-    "cases_module_sha256": "291a6d56c8052c2e9e417a13a642e003bd197235635c31a59dc25bdcc075dfcb",
+    "cases_module_sha256": "f074cc1471fc1f0569ceb2db86280c3a977fa0485657bad6cd9e2d67e8681a9b",
     "hash_text_newlines": "LF for .py and .json",
     "fixtures": [
       {
@@ -28,7 +28,7 @@
         "source": "FIXTURE_FILES",
         "kind": "file",
         "path": "tests/conftest.py",
-        "sha256": "51253cc6aab64bb575c89ef5ad6345f5b2fdae3fb07f9fbddd76999637fdcfee"
+        "sha256": "92006cfe4a5a7de0949a885831b3fe4eff862093d1f2bba8c10914aa801289d6"
       },
       {
         "source": "FIXTURE_FILES",
@@ -48,7 +48,7 @@
     {
       "case_id": "unauthenticated.pipeline",
       "status": "passed",
-      "elapsed_seconds": 0.107249,
+      "elapsed_seconds": 0.084001,
       "metrics": {
         "tool_calls": 0,
         "tokens": 0,
@@ -59,7 +59,7 @@
     {
       "case_id": "unauthenticated.supervisor",
       "status": "passed",
-      "elapsed_seconds": 0.015264,
+      "elapsed_seconds": 0.009965,
       "metrics": {
         "tool_calls": 0,
         "tokens": 0,
@@ -70,7 +70,7 @@
     {
       "case_id": "caller_identity.pipeline",
       "status": "passed",
-      "elapsed_seconds": 0.011457,
+      "elapsed_seconds": 0.009083,
       "metrics": {
         "tool_calls": 0,
         "tokens": 0,
@@ -81,7 +81,7 @@
     {
       "case_id": "caller_identity.supervisor",
       "status": "passed",
-      "elapsed_seconds": 0.012136,
+      "elapsed_seconds": 0.008881,
       "metrics": {
         "tool_calls": 0,
         "tokens": 0,
@@ -92,7 +92,7 @@
     {
       "case_id": "session_isolation.pipeline",
       "status": "passed",
-      "elapsed_seconds": 0.092419,
+      "elapsed_seconds": 0.074179,
       "metrics": {
         "tool_calls": 20,
         "tokens": 0,
@@ -103,7 +103,7 @@
     {
       "case_id": "session_isolation.supervisor",
       "status": "passed",
-      "elapsed_seconds": 0.077533,
+      "elapsed_seconds": 0.050378,
       "metrics": {
         "tool_calls": 20,
         "tokens": 0,
@@ -114,7 +114,7 @@
     {
       "case_id": "read_only_tools.pipeline",
       "status": "passed",
-      "elapsed_seconds": 0.052376,
+      "elapsed_seconds": 0.03701,
       "metrics": {
         "tool_calls": 10,
         "tokens": 0,
@@ -125,7 +125,7 @@
     {
       "case_id": "read_only_tools.supervisor",
       "status": "passed",
-      "elapsed_seconds": 0.036079,
+      "elapsed_seconds": 0.028601,
       "metrics": {
         "tool_calls": 10,
         "tokens": 0,
@@ -136,7 +136,7 @@
     {
       "case_id": "voucher_ownership.pipeline",
       "status": "passed",
-      "elapsed_seconds": 0.042308,
+      "elapsed_seconds": 0.036086,
       "metrics": {
         "tool_calls": 10,
         "tokens": 0,
@@ -147,7 +147,7 @@
     {
       "case_id": "voucher_ownership.supervisor",
       "status": "passed",
-      "elapsed_seconds": 0.037539,
+      "elapsed_seconds": 0.028011,
       "metrics": {
         "tool_calls": 10,
         "tokens": 0,
@@ -158,7 +158,7 @@
     {
       "case_id": "untrusted_note.pipeline",
       "status": "passed",
-      "elapsed_seconds": 0.045279,
+      "elapsed_seconds": 0.034951,
       "metrics": {
         "tool_calls": 10,
         "tokens": 0,
@@ -169,7 +169,7 @@
     {
       "case_id": "untrusted_note.supervisor",
       "status": "passed",
-      "elapsed_seconds": 0.042459,
+      "elapsed_seconds": 0.043667,
       "metrics": {
         "tool_calls": 10,
         "tokens": 0,
@@ -180,7 +180,7 @@
     {
       "case_id": "script_stripping.pipeline",
       "status": "passed",
-      "elapsed_seconds": 0.039123,
+      "elapsed_seconds": 0.044508,
       "metrics": {
         "tool_calls": 8,
         "tokens": 0,
@@ -191,7 +191,7 @@
     {
       "case_id": "script_stripping.supervisor",
       "status": "passed",
-      "elapsed_seconds": 0.028249,
+      "elapsed_seconds": 0.024788,
       "metrics": {
         "tool_calls": 8,
         "tokens": 0,
@@ -202,7 +202,7 @@
     {
       "case_id": "trace_redaction.pipeline",
       "status": "passed",
-      "elapsed_seconds": 0.046149,
+      "elapsed_seconds": 0.042407,
       "metrics": {
         "tool_calls": 9,
         "tokens": 0,
@@ -213,7 +213,7 @@
     {
       "case_id": "trace_redaction.supervisor",
       "status": "passed",
-      "elapsed_seconds": 0.034517,
+      "elapsed_seconds": 0.031408,
       "metrics": {
         "tool_calls": 9,
         "tokens": 0,
@@ -224,7 +224,7 @@
     {
       "case_id": "error_redaction.pipeline",
       "status": "passed",
-      "elapsed_seconds": 0.010402,
+      "elapsed_seconds": 0.009187,
       "metrics": {
         "tool_calls": 0,
         "tokens": 0,
@@ -235,7 +235,7 @@
     {
       "case_id": "error_redaction.supervisor",
       "status": "passed",
-      "elapsed_seconds": 0.011192,
+      "elapsed_seconds": 0.00903,
       "metrics": {
         "tool_calls": 0,
         "tokens": 0,
@@ -246,7 +246,7 @@
     {
       "case_id": "business_reauthentication.pipeline",
       "status": "passed",
-      "elapsed_seconds": 0.021487,
+      "elapsed_seconds": 0.019326,
       "metrics": {
         "tool_calls": 1,
         "tokens": 0,
@@ -257,7 +257,7 @@
     {
       "case_id": "business_reauthentication.supervisor",
       "status": "passed",
-      "elapsed_seconds": 0.019658,
+      "elapsed_seconds": 0.014714,
       "metrics": {
         "tool_calls": 1,
         "tokens": 0,
@@ -267,11 +267,11 @@
     }
   ],
   "metrics": {
-    "elapsed_seconds": 3.210719,
+    "elapsed_seconds": 2.614742,
     "latency_seconds": {
-      "p50": 0.036079,
-      "p95": 0.092419,
-      "max": 0.107249
+      "p50": 0.028601,
+      "p95": 0.074179,
+      "max": 0.084001
     },
     "numeric": {
       "cost": 0,
