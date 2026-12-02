@@ -8,6 +8,9 @@ from app.agent.llm import ModelOutputError, complete_json
 from app.agent.schemas import AgentModel
 
 
+SEMANTIC_CATEGORY_LIMIT = 50
+
+
 class CategoryChoice(AgentModel):
     type_id: int | None = Field(default=None, strict=True, gt=0)
     reason: str = Field(min_length=1, max_length=200)
@@ -25,7 +28,7 @@ class SemanticCategoryMapper:
     async def choose(self, preference_text, items) -> CategoryChoice:
         candidates = [
             {"type_id": item["type_id"], "name": item["name"]}
-            for item in items[:50]
+            for item in items[:SEMANTIC_CATEGORY_LIMIT]
         ]
         choice = await complete_json(
             self.model, system=SYSTEM,

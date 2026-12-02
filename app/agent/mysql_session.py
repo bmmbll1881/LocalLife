@@ -1,6 +1,7 @@
 """MySQL 的轮次级存储及跨进程互斥。"""
 
 import asyncio
+import base64
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -23,6 +24,39 @@ SESSION = "user_id=:user AND session_id=CAST(CONVERT(:session USING utf8mb4) AS 
 EXPIRES = "TIMESTAMPADD(MICROSECOND, :ttl, UTC_TIMESTAMP(6))"
 ACTIVE_MEMORY = "user_id=:user AND expires_at > UTC_TIMESTAMP(6)"
 MEMORY_COLUMNS = "id, kind, payload, source_json, updated_at, expires_at"
+
+
+def _encode_session_cursor(expires_at: datetime, session_id: str) -> str:
+    raw = json.dumps(
+        [expires_at.astimezone(timezone.utc).isoformat(), session_id],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _decode_session_cursor(cursor: str) -> tuple[datetime, str]:
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        decoded = base64.b64decode(padded.encode("ascii"), altchars=b"-_", validate=True)
+        payload = json.loads(decoded.decode("utf-8"))
+    except Exception as error:
+        raise ValueError("会话分页游标无效。") from error
+    if (
+        not isinstance(payload, list)
+        or len(payload) != 2
+        or not isinstance(payload[0], str)
+        or not isinstance(payload[1], str)
+        or not (1 <= len(payload[1]) <= 64)
+    ):
+        raise ValueError("会话分页游标无效。")
+    try:
+        expires_at = datetime.fromisoformat(payload[0])
+    except ValueError as error:
+        raise ValueError("会话分页游标无效。") from error
+    if expires_at.tzinfo is None:
+        raise ValueError("会话分页游标无效。")
+    return expires_at.astimezone(timezone.utc).replace(tzinfo=None), payload[1]
 
 
 def _memory_item(row):
@@ -75,6 +109,7 @@ class _MySQLTurn:
     def __init__(self, store, user_id, session_id):
         self.db = store.db
         self.lock_probe = store.lock_probe
+        self.max_replays = store.max_replays
         self.params = {"user": user_id, "session": session_id,
                        "ttl": round(store.ttl_seconds * 1_000_000)}
         lock_id = f"{self.db.engine.url.database}\0{user_id}\0{session_id}"
@@ -150,6 +185,10 @@ class _MySQLTurn:
                       "AND expires_at <= UTC_TIMESTAMP(6)")
 
     def delete(self):
+        owner = self._one("SELECT IS_USED_LOCK(:name) = CONNECTION_ID() AS owns_lock",
+                          name=self.lock_name)
+        if owner["owns_lock"] != 1:
+            raise SessionConflict("session_in_flight", "会话锁已失效，请重试。")
         self._check_storage_epoch()
         deleted = self._execute(f"DELETE FROM tb_agent_session WHERE {SESSION}")
         self.connection.commit()
@@ -167,23 +206,39 @@ class _MySQLTurn:
         if row is None:
             return None
         key.check(row["input_fingerprint"])
+        if not row["result_json"]:
+            raise SessionConflict(
+                "idempotency_expired",
+                "该幂等键的历史回执已超出保留上限，请更换幂等键后重试。",
+            )
         return TurnResult.model_validate_json(row["result_json"])
 
     async def replay(self, key: TurnKey) -> TurnResult | None:
         return await _sql(self._replay, key)
 
     def _memory_context(self):
-        profile = self._one(f"SELECT {MEMORY_COLUMNS} FROM tb_agent_memory "
-                            f"WHERE {ACTIVE_MEMORY} AND kind='user_profile'")
-        recent = self.db.rows(
-            f"SELECT {MEMORY_COLUMNS}, vector_json FROM tb_agent_memory "
-            f"WHERE {ACTIVE_MEMORY} AND kind='decision_turn' AND vector_json IS NOT NULL "
-            "ORDER BY updated_at DESC, id DESC LIMIT :limit",
-            {**self.params, "limit": RECALL_CANDIDATES}, self.connection,
-        )
-        self.connection.commit()
-        return (_memory_item(profile) if profile else None,
-                [(_memory_item(row), json.loads(row["vector_json"])) for row in recent])
+        try:
+            profile = self._one(f"SELECT {MEMORY_COLUMNS} FROM tb_agent_memory "
+                                f"WHERE {ACTIVE_MEMORY} AND kind='user_profile'")
+            recent = self.db.rows(
+                f"SELECT {MEMORY_COLUMNS}, vector_json FROM tb_agent_memory "
+                f"WHERE {ACTIVE_MEMORY} AND kind='decision_turn' AND vector_json IS NOT NULL "
+                "ORDER BY updated_at DESC, id DESC LIMIT :limit",
+                {**self.params, "limit": RECALL_CANDIDATES}, self.connection,
+            )
+            self.connection.commit()
+            return (_memory_item(profile) if profile else None,
+                    [(_memory_item(row), json.loads(row["vector_json"])) for row in recent])
+        except Exception:
+            if self.connection is not None and self.connection.invalidated:
+                raise SessionConflict("session_in_flight", "会话锁已失效，请重试整轮。") from None
+            if self.connection is not None:
+                try:
+                    self.connection.rollback()
+                except Exception:
+                    self.connection.invalidate()
+                    raise SessionConflict("session_in_flight", "会话锁已失效，请重试整轮。") from None
+            raise
 
     async def memory_context(self):
         return await _sql(self._memory_context)
@@ -230,6 +285,20 @@ class _MySQLTurn:
             revision=revision, result=result.model_dump_json(),
             digest=key.digest if key else None, fingerprint=key.fingerprint if key else None,
         )
+        if key is not None:
+            cutoff = self._one(
+                f"SELECT revision FROM tb_agent_turn "
+                f"WHERE {SESSION} AND key_digest IS NOT NULL AND result_json <> '' "
+                "ORDER BY revision DESC LIMIT 1 OFFSET :keep",
+                keep=self.max_replays,
+            )
+            if cutoff is not None:
+                self._execute(
+                    f"UPDATE tb_agent_turn SET result_json='' "
+                    f"WHERE {SESSION} AND key_digest IS NOT NULL "
+                    "AND revision <= :cutoff AND revision < :current",
+                    cutoff=cutoff["revision"], current=revision,
+                )
         if episode is not None:
             source = MemorySource(kind="decision_turn", session_id=state.session_id,
                                   turn_index=result.turn_index, revision=revision, occurred_at=state.updated_at)
@@ -268,12 +337,21 @@ class _MySQLTurn:
 class MySQLSessionStore:
     """Use a dedicated pool so in-flight turns cannot starve the business APIs."""
 
-    def __init__(self, db: Database, *, lock_probe: Database, max_turns: int = 20, ttl_seconds: float = 3600):
-        if max_turns < 1 or ttl_seconds <= 0:
-            raise ValueError("轮次和 TTL 参数必须为正数")
+    def __init__(
+        self,
+        db: Database,
+        *,
+        lock_probe: Database,
+        max_turns: int = 20,
+        max_replays: int = 100,
+        ttl_seconds: float = 3600,
+    ):
+        if max_turns < 1 or max_replays < 1 or ttl_seconds <= 0:
+            raise ValueError("轮次、回执保留数和 TTL 参数必须为正数")
         self.db = db
         self.lock_probe = lock_probe
         self.max_turns = max_turns
+        self.max_replays = max_replays
         self.ttl_seconds = ttl_seconds
 
     @asynccontextmanager
@@ -291,6 +369,12 @@ class MySQLSessionStore:
                 return await _sql(turn.delete)
         except SessionConflict:
             return False
+
+    async def delete_session(self, user_id: int, auth_epoch: int, session_id: str) -> bool:
+        async with self.acquire(user_id, session_id, auth_epoch=auth_epoch) as turn:
+            if not turn.exists:
+                return False
+            return await _sql(turn.delete)
 
     def _check_epoch(self, connection, auth_epoch):
         row = self.db.one("SELECT epoch, resetting FROM tb_agent_storage WHERE id=1 LOCK IN SHARE MODE",
@@ -341,21 +425,66 @@ class MySQLSessionStore:
     async def delete_memory(self, user_id, auth_epoch, memory_id):
         return await _sql(self._delete_memory, user_id, auth_epoch, memory_id)
 
-    async def list_sessions(self, user_id, auth_epoch, offset):
-        rows = await _sql(
-            self._user_rows, auth_epoch,
-            "SELECT state_json, expires_at FROM tb_agent_session "
-            "WHERE user_id=:user AND expires_at > UTC_TIMESTAMP(6) "
-            "ORDER BY expires_at DESC, session_id LIMIT 21 OFFSET :offset",
-            {"user": user_id, "offset": offset},
-        )
+    def _clear_memory(self, user_id, auth_epoch, kind):
+        with self.db.transaction() as connection:
+            self._check_epoch(connection, auth_epoch)
+            if kind is None:
+                return self.db.execute(
+                    f"DELETE FROM tb_agent_memory WHERE {ACTIVE_MEMORY}",
+                    {"user": user_id}, connection,
+                )
+            return self.db.execute(
+                f"DELETE FROM tb_agent_memory WHERE {ACTIVE_MEMORY} AND kind=:kind",
+                {"user": user_id, "kind": kind}, connection,
+            )
+
+    async def clear_memory(self, user_id, auth_epoch, kind=None):
+        return await _sql(self._clear_memory, user_id, auth_epoch, kind)
+
+    async def list_sessions(self, user_id, auth_epoch, offset=0, cursor=None):
+        if cursor is not None:
+            cursor_expires, cursor_session = _decode_session_cursor(cursor)
+            sql = (
+                "SELECT state_json, expires_at FROM tb_agent_session "
+                "WHERE user_id=:user AND expires_at > UTC_TIMESTAMP(6) "
+                "AND (expires_at < :cursor_expires "
+                "OR (expires_at = :cursor_expires "
+                "AND session_id > CAST(CONVERT(:cursor_session USING utf8mb4) AS BINARY))) "
+                "ORDER BY expires_at DESC, session_id ASC LIMIT 21"
+            )
+            params = {
+                "user": user_id,
+                "cursor_expires": cursor_expires,
+                "cursor_session": cursor_session,
+            }
+        else:
+            sql = (
+                "SELECT state_json, expires_at FROM tb_agent_session "
+                "WHERE user_id=:user AND expires_at > UTC_TIMESTAMP(6) "
+                "ORDER BY expires_at DESC, session_id ASC LIMIT 21 OFFSET :offset"
+            )
+            params = {"user": user_id, "offset": offset}
+        rows = await _sql(self._user_rows, auth_epoch, sql, params)
         items = []
         for row in rows[:20]:
             state = SessionState.model_validate_json(row["state_json"])
-            items.append({"session_id": state.session_id, "updated_at": state.updated_at,
-                          "expires_at": row["expires_at"].replace(tzinfo=timezone.utc),
-                          "turn_count": len(state.turns), "preference_text": state.conditions.preference_text})
-        return {"items": items, "next_offset": offset + 20 if len(rows) > 20 else None}
+            items.append({
+                "session_id": state.session_id,
+                "updated_at": state.updated_at,
+                "expires_at": row["expires_at"].replace(tzinfo=timezone.utc),
+                "turn_count": len(state.turns),
+                "preference_text": state.conditions.preference_text,
+            })
+        has_more = len(rows) > 20
+        next_cursor = (
+            _encode_session_cursor(items[-1]["expires_at"], items[-1]["session_id"])
+            if has_more else None
+        )
+        return {
+            "items": items,
+            "next_cursor": next_cursor,
+            "next_offset": offset + 20 if has_more and cursor is None else None,
+        }
 
     async def session_result(self, user_id, auth_epoch, session_id):
         rows = await _sql(

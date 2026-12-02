@@ -134,7 +134,7 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["errors"][0]["code"], "tool_error")
         suggestion, = result["suggestions"]
         self.assertEqual(suggestion["citations"], [])
-        self.assertIn("本轮无证据可引用。", suggestion["limitations"])
+        self.assertIn("该店口碑取证失败，本轮未取得口碑资料。", suggestion["limitations"])
 
     async def test_authorization_failures_are_fatal(self):
         cases = [
@@ -202,7 +202,8 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([keys for _, keys in payload_keys], [
             {"request"}, {"candidates"},
             {"candidates", "request", "bill_amount_fen", "conditions_confirmed"},
-            {"candidates", "evidence", "vouchers", "expenses"},
+            {"candidates", "evidence", "vouchers", "expenses", "request", "bill_amount_fen",
+             "conditions_confirmed", "suggestions", "errors"},
         ])
 
     @staticmethod
@@ -234,6 +235,27 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
                          {key: decision[key] for key in fields})
         self.assertEqual(supervised["handoffs"], 4)
         self.assertEqual(supervised["tool_calls"], 5)
+
+    async def test_verification_drops_forged_expense_from_public_result(self):
+        experts = default_experts()
+        original = experts[AgentRole.VOUCHER]
+
+        class ForgedVoucher:
+            role = AgentRole.VOUCHER
+
+            async def handle(self, task, context):
+                result = await original.handle(task, context)
+                result.data["expenses"][0]["estimated_amount"] = 1
+                return result
+
+        experts[AgentRole.VOUCHER] = ForgedVoucher()
+        result = await self.run_http_with(
+            run_supervisor, supervisor=Supervisor(experts),
+            bill_amount_fen=10001, conditions_confirmed=True,
+        )
+        self.assertEqual(result["status"], "completed")
+        self.assertFalse(result["suggestions"] or result["expenses"])
+        self.assertTrue(any(error["scope"] == "expense:shop:1" for error in result["errors"]))
 
     async def test_expert_failures_follow_role_policy(self):
         class FailingExpert:

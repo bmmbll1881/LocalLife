@@ -8,9 +8,12 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
 from dataclasses import dataclass, field
+import inspect
 import logging
 import re
+import time
 
 from app.agent.rag_evidence import (
     KnowledgeEvidence,
@@ -24,6 +27,8 @@ from app.agent.rag_mcp import McpTimeout, McpToolError, McpTransportError, Stdio
 log = logging.getLogger("locallife.agent.rag")
 
 TOOL = "query_knowledge"
+#: 每家店包含一次检索与一次运行记录回查（query_knowledge + get_query_run），共享单店超时。
+MCP_CALLS_PER_SHOP = 2
 #: 问题长度与工具入参保持一致，避免把超长用户文本带给上游。
 MAX_QUESTION = 500
 
@@ -45,15 +50,34 @@ class KnowledgeService:
 
     def __init__(
         self, client: StdioMcpClient | None, scope: KnowledgeScope,
-        *, timeout: float = 6.0,
+        *, timeout: float = 6.0, misconfigured: bool = False,
     ):
         self.client = client
         self.scope = scope
         self.timeout = timeout
+        self.misconfigured = misconfigured
 
     @property
     def available(self) -> bool:
         return self.client is not None and self.scope.configured
+
+    def disabled(self, shop_id: int) -> KnowledgeEvidence:
+        reason = "misconfigured" if self.misconfigured else "disabled"
+        return refused(
+            shop_id=shop_id,
+            reason=reason,
+            status="disabled",
+            knowledge_base=self.scope.knowledge_base,
+            include_limitation=self.misconfigured,
+        )
+
+    async def _call(self, name: str, arguments: dict, *, timeout: float) -> dict:
+        params = inspect.signature(self.client.call_tool).parameters
+        if "timeout" in params or any(
+            param.kind is inspect.Parameter.VAR_KEYWORD for param in params.values()
+        ):
+            return await self.client.call_tool(name, arguments, timeout=timeout)
+        return await self.client.call_tool(name, arguments)
 
     def question(self, shop_name: str) -> str:
         """只基于已核验的商铺名构造问题；拼接内容不含用户笔记正文。"""
@@ -64,35 +88,54 @@ class KnowledgeService:
         )[:MAX_QUESTION]
 
     async def search(self, shop_id: int, *, available_seconds: float | None = None) -> KnowledgeEvidence:
+        if not self.available:
+            return self.disabled(shop_id)
         if shop_id not in self.scope.shops:
             return refused(
                 shop_id=shop_id, reason="scope_denied",
                 knowledge_base=self.scope.knowledge_base,
             )
-        if not self.available:
-            return refused(
-                shop_id=shop_id, reason="unavailable",
-                knowledge_base=self.scope.knowledge_base,
-            )
-        timeout = self.timeout if available_seconds is None else min(self.timeout, available_seconds)
-        if timeout <= 0:
+        if available_seconds is not None and available_seconds <= 0:
             return refused(shop_id=shop_id, reason="timeout", knowledge_base=self.scope.knowledge_base)
         shop_name, question, documents = self.scope.shops[shop_id]
         question = question or self.question(shop_name)
+        wait_started = time.monotonic()
+        acquire = (
+            self.client.acquire(wait_timeout=available_seconds)
+            if callable(getattr(self.client, "acquire", None))
+            else nullcontext()
+        )
         try:
-            async with asyncio.timeout(timeout):
-                payload = await self.client.call_tool(TOOL, {
-                    "question": question, "knowledge_base_id": self.scope.knowledge_base,
-                })
-                evidence = normalize(payload, shop_id=shop_id, knowledge_base=self.scope.knowledge_base,
-                                     documents=documents)
-                if not evidence.refused:
-                    run = await self.client.call_tool("get_query_run", {"run_id": evidence.run_id})
-                    if (run.get("run_id") != evidence.run_id or run.get("trace_id") != evidence.trace_id
-                            or run.get("question") != question or run.get("citations") != payload.get("citations")
-                            or run.get("evidence") != payload.get("evidence")):
-                        raise RagContractError("引用与已存运行记录不一致")
-                return evidence
+            async with acquire:
+                remaining_outer = (
+                    None if available_seconds is None
+                    else available_seconds - (time.monotonic() - wait_started)
+                )
+                timeout = self.timeout if remaining_outer is None else min(self.timeout, remaining_outer)
+                if timeout <= 0:
+                    return refused(
+                        shop_id=shop_id, reason="timeout",
+                        knowledge_base=self.scope.knowledge_base,
+                    )
+                started = time.monotonic()
+                async with asyncio.timeout(timeout):
+                    payload = await self._call(TOOL, {
+                        "question": question, "knowledge_base_id": self.scope.knowledge_base,
+                    }, timeout=timeout)
+                    evidence = normalize(payload, shop_id=shop_id, knowledge_base=self.scope.knowledge_base,
+                                         documents=documents)
+                    if not evidence.refused:
+                        remaining = timeout - (time.monotonic() - started)
+                        if remaining <= 0:
+                            raise TimeoutError
+                        run = await self._call(
+                            "get_query_run", {"run_id": evidence.run_id}, timeout=remaining,
+                        )
+                        if (run.get("run_id") != evidence.run_id or run.get("trace_id") != evidence.trace_id
+                                or run.get("question") != question or run.get("citations") != payload.get("citations")
+                                or run.get("evidence") != payload.get("evidence")):
+                            raise RagContractError("引用与已存运行记录不一致")
+                    return evidence
         except (McpTimeout, TimeoutError):
             return refused(
                 shop_id=shop_id, reason="timeout",
@@ -122,8 +165,9 @@ def service_from_settings(settings) -> KnowledgeService:
 
     scope = KnowledgeScope(knowledge_base=settings.rag_mcp_knowledge_base, shops=settings.rag_mcp_shop_scopes)
     if not (scope.configured and settings.rag_mcp_command):
-        if any((scope.shops, scope.knowledge_base, settings.rag_mcp_command)):
+        misconfigured = any((scope.shops, scope.knowledge_base, settings.rag_mcp_command))
+        if misconfigured:
             log.warning("知识库 MCP 配置不完整，本轮退回业务证据")
-        return KnowledgeService(None, KnowledgeScope())
+        return KnowledgeService(None, KnowledgeScope(), misconfigured=misconfigured)
     client = stdio_client_from_settings(settings)
     return KnowledgeService(client, scope, timeout=settings.rag_mcp_timeout_seconds)

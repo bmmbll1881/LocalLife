@@ -73,10 +73,10 @@ class VerificationExpert:
     role = AgentRole.VERIFICATION
 
     async def handle(self, task: TaskRequest, context: AgentContext) -> TaskResult:
-        state = dict(task.payload) | {"errors": [], "limitations": []}
-        result = await nodes.verify(state, context)
+        result = await nodes.verify(task.payload, context)
         return TaskResult(task_id=task.task_id, role=self.role,
-                          data={"suggestions": result["suggestions"]}, errors=result.get("errors", []),
+                          data={"suggestions": result["suggestions"], "expenses": result["expenses"]},
+                          errors=result.get("errors", []),
                           limitations=result.get("limitations", []))
 
 

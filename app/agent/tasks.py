@@ -19,7 +19,7 @@ ROLE_DATA_KEYS = {
     AgentRole.SHOP_DISCOVERY: {"matched_type", "candidates"},
     AgentRole.EVIDENCE: {"evidence"},
     AgentRole.VOUCHER: {"vouchers", "expenses"},
-    AgentRole.VERIFICATION: {"suggestions"},
+    AgentRole.VERIFICATION: {"suggestions", "expenses"},
 }
 
 

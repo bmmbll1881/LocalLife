@@ -3,10 +3,7 @@
 # Messages are ASCII on purpose: Windows PowerShell 5.1 reads .ps1 files
 # using the system ANSI code page unless the file carries a UTF-8 BOM.
 
-$script:LocalLifeRedisSearchRoots = @(
-    (Join-Path (Split-Path -Parent $PSScriptRoot) 'runtime\redis'),
-    (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'traceable-kb-qa\.integration\redis')
-)
+$script:LocalLifeSharedRedis = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'dev-services\redis\redis-server.exe'
 
 function Get-LocalLifeRedisPortFromEnv {
     [CmdletBinding()]
@@ -34,7 +31,7 @@ function Resolve-LocalLifeRedisServer {
     <#
       .SYNOPSIS
         Locate redis-server.exe: explicit argument, then LOCALLIFE_REDIS_SERVER,
-        then the in-project runtime\redis copy, then PATH.
+        then the sibling dev-services installation, then PATH.
       .OUTPUTS
         Absolute path, or throws when nothing is found.
     #>
@@ -57,15 +54,11 @@ function Resolve-LocalLifeRedisServer {
         return (Resolve-Path -LiteralPath $env:LOCALLIFE_REDIS_SERVER).Path
     }
 
-    foreach ($root in $script:LocalLifeRedisSearchRoots) {
-        $candidate = Join-Path $root 'redis-server.exe'
-        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
-            Write-Host "Using the in-project Redis binary: $candidate"
-            return (Resolve-Path -LiteralPath $candidate).Path
-        }
+    if (Test-Path -LiteralPath $script:LocalLifeSharedRedis -PathType Leaf) {
+        return (Resolve-Path -LiteralPath $script:LocalLifeSharedRedis).Path
     }
 
-    $command = Get-Command redis-server.exe -ErrorAction SilentlyContinue
+    $command = Get-Command redis-server.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($command) {
         return $command.Source
     }
@@ -74,7 +67,7 @@ function Resolve-LocalLifeRedisServer {
 redis-server.exe was not found. Provide it in one of these ways:
   1) argument:    -RedisServer "C:\Redis\redis-server.exe"
   2) environment: `$env:LOCALLIFE_REDIS_SERVER = "C:\Redis\redis-server.exe"
-  3) in-project:  $($script:LocalLifeRedisSearchRoots[0])\redis-server.exe
+  3) shared:      $script:LocalLifeSharedRedis
   4) PATH:        add the Redis folder to PATH and run redis-server.exe
 "@
 }

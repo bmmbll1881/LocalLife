@@ -1,4 +1,8 @@
-"""Constrained ordering of independent experts."""
+"""Constrained ordering of independent experts.
+
+Hard invariant: planner models only receive structured counts and booleans, and
+never consume raw user note or knowledge excerpt text.
+"""
 
 import asyncio
 import json
@@ -15,6 +19,8 @@ class ExpertPriority(AgentModel):
 
 
 class ModelPlanner:
+    """Orders independent experts without exposing untrusted evidence excerpts to the model."""
+
     def __init__(self, model: BaseChatModel):
         self.model = model
 

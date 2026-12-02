@@ -100,12 +100,37 @@ def test_only_preference_leaves_unknown_fields_empty():
     assert (request.longitude, request.latitude) == (None, None)
 
 
+def test_normalized_quotes_share_grounding_with_structured_schema():
+    request = _extract("ＫＴＶ ３号包厢，３个人", {
+        "preference_text": "ＫＴＶ３号包厢", "search_keyword": "ktv3号",
+        "people": 3, "people_text": "3个人",
+    })
+    assert (request.preference_text, request.search_keyword, request.people) == ("ＫＴＶ３号包厢", "ktv3号", 3)
+
+
+def test_excluded_category_stays_unsearchable_when_model_omits_negation():
+    request = _extract("三个人不想吃火锅", {
+        "people": 3, "people_text": "三个人",
+        "preference_text": "火锅", "search_keyword": "火锅",
+    })
+    assert request.search_keyword == ""
+
+
+def test_separate_exclusion_does_not_remove_positive_keyword():
+    request = _extract("不吃辣，三个人想找火锅", {
+        "people": 3, "people_text": "三个人",
+        "preference_text": "火锅", "search_keyword": "火锅",
+    })
+    assert request.search_keyword == "火锅"
+
+
 @pytest.mark.parametrize(("text", "preference", "keyword"), [
     ("两个人想找美食，人均预算100元。", "想找美食", "美食"),
     ("两个人想找美食，人均预算100元。", "美食", "美食"),
     ("两个人不想找美食。", "美食", ""),
     ("想找美食，想去休闲。", "美食", ""),
     ("想找美食或者火锅。", "想找美食或者火锅", ""),
+    ("想找安静点的店。", "安静点的店", ""),
 ])
 def test_explicit_literal_lookup_recovers_only_missing_grounded_keyword(text, preference, keyword):
     model = FakeListChatModel(responses=[json.dumps({"preference_text": preference}, ensure_ascii=False)])
@@ -197,6 +222,15 @@ def test_numeric_fragments_reject_ranges_negations_and_wrong_context():
         ("3至4人吃火锅",
          {"people": 4, "people_text": "4人", "preference_text": "火锅"},
          "人数必须来自用户原文"),
+        ("人均50元到人均100元吃火锅",
+         {"budget_per_person_yuan": 50, "budget_text": "人均50元", "preference_text": "火锅"},
+         "预算必须来自用户原文"),
+        ("人均五十元吃火锅",
+         {"budget_per_person_yuan": 5, "budget_text": "人均五", "preference_text": "火锅"},
+         "预算必须来自用户原文"),
+        ("不想吃烧烤，人均50.5元吃火锅",
+         {"budget_per_person_yuan": 50, "budget_text": "人均50", "preference_text": "火锅"},
+         "预算必须来自用户原文"),
         ("人均100以上吃火锅",
          {"budget_per_person_yuan": 100, "budget_text": "人均100",
           "preference_text": "火锅"}, "预算必须来自用户原文"),
@@ -226,6 +260,16 @@ def test_numeric_fragments_reject_ranges_negations_and_wrong_context():
 
 def test_numeric_fragments_accept_supported_forms():
     cases = [
+        ("周一到周五人均50元吃火锅",
+         {"budget_per_person_yuan": 50, "budget_text": "人均50元", "preference_text": "火锅"}),
+        ("很多人均50元吃火锅",
+         {"budget_per_person_yuan": 50, "budget_text": "人均50元", "preference_text": "火锅"}),
+        ("人均50元多吃点火锅",
+         {"budget_per_person_yuan": 50, "budget_text": "人均50元", "preference_text": "火锅"}),
+        ("人均50元上下班方便",
+         {"budget_per_person_yuan": 50, "budget_text": "人均50元"}),
+        ("3个人不想吃火锅",
+         {"people": 3, "people_text": "3个人", "preference_text": "火锅"}),
         ("三个人，人均一百，附近两公里吃火锅",
          {"people": 3, "people_text": "三个人",
           "budget_per_person_yuan": 100, "budget_text": "人均一百",

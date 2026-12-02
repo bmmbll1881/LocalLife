@@ -29,7 +29,9 @@ async def _account_data(request, user, operation, *args):
         store = request.app.state.agent_sessions
         return await getattr(store, operation)(user["id"], request.state.auth_epoch, *args)
     except SessionConflict as error:
-        raise HTTPException(409, error.message) from None
+        raise HTTPException(
+            409, error.message, headers={"X-LocalLife-Agent-Error": error.code},
+        ) from None
 
 
 @router.get("/memory")
@@ -43,6 +45,16 @@ async def save_profile(profile: MemoryProfile, request: Request, user=Depends(re
     return {"success": True, "data": await _account_data(request, user, "save_profile", profile)}
 
 
+@router.delete("/memory")
+async def clear_memory(
+    request: Request,
+    kind: Annotated[Literal["user_profile", "decision_turn"] | None, Query()] = None,
+    user=Depends(required_user),
+):
+    deleted = await _account_data(request, user, "clear_memory", kind)
+    return {"success": True, "data": {"deleted": deleted}}
+
+
 @router.delete("/memory/{memory_id}", status_code=204)
 async def delete_memory(memory_id: Annotated[int, Path(gt=0, le=2**64 - 1)], request: Request,
                         user=Depends(required_user)):
@@ -52,9 +64,19 @@ async def delete_memory(memory_id: Annotated[int, Path(gt=0, le=2**64 - 1)], req
 
 
 @router.get("/sessions")
-async def list_sessions(request: Request, offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
-                        user=Depends(required_user)):
-    return {"success": True, "data": await _account_data(request, user, "list_sessions", offset)}
+async def list_sessions(
+    request: Request,
+    offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
+    cursor: Annotated[str | None, Query(min_length=1, max_length=512)] = None,
+    user=Depends(required_user),
+):
+    if cursor is not None and offset != 0:
+        raise HTTPException(422, "offset 与 cursor 不能同时使用。")
+    try:
+        data = await _account_data(request, user, "list_sessions", offset, cursor)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+    return {"success": True, "data": data}
 
 
 @router.get("/sessions/detail")
@@ -64,6 +86,17 @@ async def session_detail(request: Request, session_id: Annotated[str, Query(min_
     if data is None:
         raise HTTPException(404, "会话不存在或已过期。")
     return {"success": True, "data": data}
+
+
+@router.delete("/sessions/detail", status_code=204)
+async def delete_session(
+    request: Request,
+    session_id: Annotated[str, Query(min_length=1, max_length=64)],
+    user=Depends(required_user),
+):
+    if not await _account_data(request, user, "delete_session", session_id):
+        raise HTTPException(404, "会话不存在或已过期。")
+    return Response(status_code=204)
 
 
 @router.post("/turn", response_model=TurnResponse)
@@ -95,11 +128,16 @@ async def turn(
         output = TurnResponse(data=result)
         errors = tuple(error.get("code") for error in result.decision.get("errors", []))
         status = result.decision["status"]
-        response.headers.update(headers | usage.headers())
+        response_headers = headers | usage.headers()
+        if status == "failed" and "auth_error" in errors:
+            response_headers["X-LocalLife-Agent-Error"] = "auth_error"
+        response.headers.update(response_headers)
         return output
     except SessionConflict as error:
         errors = (error.code,)
-        raise HTTPException(409, error.message, headers=headers) from None
+        raise HTTPException(
+            409, error.message, headers=headers | {"X-LocalLife-Agent-Error": error.code},
+        ) from None
     except SessionLimitExceeded as error:
         limited = error.code == "max_turns_exceeded"
         errors = ("max_turns_exceeded" if limited else "session_capacity",)
@@ -122,7 +160,10 @@ async def turn(
         raise HTTPException(502, "本轮需求提取失败，请重试或使用结构化条件。", headers=headers | usage.headers()) from None
     except RunLimitExceeded as error:
         errors = (error.code,)
-        raise HTTPException(504, error.message, headers=headers | usage.headers()) from None
+        raise HTTPException(
+            504, error.message,
+            headers=headers | usage.headers() | {"X-LocalLife-Agent-Error": error.code},
+        ) from None
     except asyncio.CancelledError:
         status = "cancelled"
         errors = ("cancelled",)

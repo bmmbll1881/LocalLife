@@ -163,3 +163,111 @@ def test_deleted_memory_clears_prior_confirmation_and_rejects_inflight_recall(ct
     assert accepted["conditions_confirmed"] is False
     assert accepted["conditions"]["budget_per_person_fen"] is None
     assert "memory" not in accepted
+
+
+def test_memory_read_failure_degrades_without_writing_episode(ctx):
+    actor = ctx.register()
+    ctx.shop(actor, name="美食小馆")
+    profile = ctx.data("PUT", "/agent/memory/profile", actor, json={"budget_per_person_fen": 6000})
+    ctx.db.execute("UPDATE tb_agent_memory SET payload='{bad' WHERE id=:id", {"id": profile["id"]})
+
+    result = _turn(ctx, actor, {"people": 2, "preference_text": "美食"}, memory_enabled=True)
+    assert result["decision"]["status"] == "completed"
+    assert "长期记忆读取失败，本轮未应用长期记忆。" in result["decision"]["limitations"]
+    assert "memory" not in result
+    assert ctx.db.one(
+        "SELECT COUNT(*) AS n FROM tb_agent_memory WHERE user_id=:user AND kind='decision_turn'",
+        {"user": actor.id},
+    )["n"] == 0
+
+
+def test_memory_modified_turn_does_not_write_new_episode(ctx):
+    actor = ctx.register()
+    ctx.shop(actor, name="美食小馆")
+    ctx.data("PUT", "/agent/memory/profile", actor, json={"budget_per_person_fen": 6000})
+    result = _turn(ctx, actor, {"people": 2, "preference_text": "美食"}, memory_enabled=True)
+    assert result["conditions"]["budget_per_person_fen"] == 6000
+    assert [item["source"]["kind"] for item in _memories(ctx, actor)] == ["user_profile"]
+
+
+def test_delete_session_and_clear_memory(ctx, monkeypatch):
+    import asyncio
+    from app.agent import session
+
+    actor = ctx.register()
+    other = ctx.register()
+    ctx.shop(actor, name="美食小馆")
+    ctx.data("PUT", "/agent/memory/profile", actor, json={"budget_per_person_fen": 6000})
+    _turn(ctx, actor, {"people": 2, "preference_text": "美食", "budget_per_person_fen": 8000},
+          session_id="case/A?", memory_enabled=True)
+    _turn(ctx, actor, {"people": 3, "preference_text": "美食", "budget_per_person_fen": 9000},
+          session_id="keep-me", memory_enabled=True)
+    _turn(ctx, other, {"people": 2, "preference_text": "美食", "budget_per_person_fen": 8000},
+          session_id="other-s", memory_enabled=True)
+
+    assert ctx.request("DELETE", "/agent/sessions/detail", other, params={"session_id": "case/A?"}).status_code == 404
+    assert ctx.request("DELETE", "/agent/sessions/detail", actor, params={"session_id": "case/A?"}).status_code == 204
+    assert ctx.request("GET", "/agent/sessions/detail", actor, params={"session_id": "case/A?"}).status_code == 404
+    assert ctx.request("DELETE", "/agent/sessions/detail", actor, params={"session_id": "case/A?"}).status_code == 404
+    assert [item["session_id"] for item in ctx.data("GET", "/agent/sessions", actor)["items"]] == ["keep-me"]
+
+    original = session.run_supervisor
+    entered, release = Event(), Event()
+
+    async def hold(*args, **kwargs):
+        entered.set()
+        if not await asyncio.to_thread(release.wait, 5):
+            raise RuntimeError("concurrency fixture did not release")
+        return await original(*args, **kwargs)
+
+    with monkeypatch.context() as isolated, ThreadPoolExecutor(max_workers=1) as executor:
+        isolated.setattr(session, "run_supervisor", hold)
+        task = executor.submit(
+            ctx.request, "POST", "/agent/turn", actor,
+            json={"session_id": "keep-me", "orchestration": "supervisor", "conditions": {"people": 4}},
+        )
+        try:
+            assert entered.wait(5)
+            conflict = ctx.request("DELETE", "/agent/sessions/detail", actor, params={"session_id": "keep-me"})
+            assert conflict.status_code == 409
+            assert conflict.headers["X-LocalLife-Agent-Error"] == "session_in_flight"
+        finally:
+            release.set()
+        assert task.result(timeout=10).status_code == 200
+
+    cleared_episodes = ctx.data("DELETE", "/agent/memory", actor, params={"kind": "decision_turn"})
+    assert cleared_episodes["deleted"] == 2
+    assert [item["source"]["kind"] for item in _memories(ctx, actor)] == ["user_profile"]
+    assert len(_memories(ctx, other)) == 1
+
+    cleared_all = ctx.data("DELETE", "/agent/memory", actor)
+    assert cleared_all["deleted"] == 1
+    assert _memories(ctx, actor) == []
+    assert len(_memories(ctx, other)) == 1
+
+
+def test_list_sessions_cursor_pagination_is_stable_under_renewal(ctx):
+    actor = ctx.register()
+    for index in range(22):
+        _turn(ctx, actor, {"people": 2}, session_id=f"s-{index:02d}")
+
+    page1 = ctx.data("GET", "/agent/sessions", actor)
+    assert len(page1["items"]) == 20
+    assert page1["next_cursor"] is not None
+
+    renewed_id = page1["items"][-1]["session_id"]
+    _turn(ctx, actor, {"people": 3}, session_id=renewed_id)
+
+    page2 = ctx.data("GET", "/agent/sessions", actor, params={"cursor": page1["next_cursor"]})
+    assert len(page2["items"]) == 2
+    assert page2["next_cursor"] is None
+
+    ids1 = {item["session_id"] for item in page1["items"]}
+    ids2 = {item["session_id"] for item in page2["items"]}
+    assert ids1.isdisjoint(ids2)
+    assert len(ids1 | ids2) == 22
+
+    assert ctx.request("GET", "/agent/sessions", actor, params={"cursor": "bad!"}).status_code == 422
+    assert ctx.request(
+        "GET", "/agent/sessions", actor, params={"cursor": page1["next_cursor"], "offset": 1}
+    ).status_code == 422

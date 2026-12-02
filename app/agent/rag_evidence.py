@@ -23,7 +23,9 @@ CITATION = re.compile(r"^S([1-9][0-9]{0,5})$")
 MARKER = re.compile(r"\[S([1-9][0-9]{0,5})\]")
 MAX_ANSWER = 2000
 MAX_EXCERPT = 600
+MAX_SECTION = 200
 MAX_ITEMS = 20
+MAX_UPSTREAM_ITEMS = 100
 
 SUCCESS = "success"
 REFUSED = frozenset({"clarify", "abstain", "verification_failed"})
@@ -38,6 +40,8 @@ REFUSAL_TEXT = {
     "scope_denied": "该商铺不在知识库允许范围内，未检索。",
     "timeout": "知识库检索超时，未取得可引用结论。",
     "unavailable": "知识库服务不可用，未取得可引用结论。",
+    "disabled": "未启用知识库检索，本轮仅使用业务笔记。",
+    "misconfigured": "知识库 MCP 配置不完整，未启用知识库检索，本轮仅使用业务笔记。",
 }
 
 
@@ -54,11 +58,13 @@ class KnowledgeCitation(AgentModel):
     document_id: str = Field(min_length=1, max_length=200)
     filename: str = Field(min_length=1, max_length=255)
     page: int | None = Field(default=None, ge=0)
-    section: str | None = Field(default=None, max_length=200)
+    section: str | None = Field(default=None, max_length=MAX_SECTION)
     start: int = Field(ge=0)
-    end: int = Field(ge=0)
+    end: int = Field(ge=1)
     score: float | None = None
     excerpt: str = Field(max_length=MAX_EXCERPT)
+    excerpt_truncated: bool = Field(default=False, exclude_if=lambda value: not value)
+    section_truncated: bool = Field(default=False, exclude_if=lambda value: not value)
     untrusted_content: Literal[True] = True
     verified: Literal[False] = False
 
@@ -117,7 +123,7 @@ def _evidence_rows(raw: Any) -> dict[str, dict]:
         return {}
     if not isinstance(raw, list):
         raise RagContractError("evidence 必须是数组")
-    if len(raw) > MAX_ITEMS:
+    if len(raw) > MAX_UPSTREAM_ITEMS:
         raise RagContractError("evidence 条目过多")
     rows: dict[str, dict] = {}
     for index, item in enumerate(raw):
@@ -178,7 +184,7 @@ def normalize(
     raw_citations = payload.get("citations")
     if not isinstance(raw_citations, list) or not raw_citations:
         raise RagContractError("成功响应缺少引用")
-    if len(raw_citations) > MAX_ITEMS:
+    if len(raw_citations) > MAX_UPSTREAM_ITEMS:
         raise RagContractError("引用条目过多")
     citations = [_text(item, "citations[]", limit=20) for item in raw_citations]
     if len(set(citations)) != len(citations) or any(
@@ -200,17 +206,23 @@ def normalize(
         if (not isinstance(source, dict) or not isinstance(source.get("document_id"), str)
                 or source["document_id"] not in documents or len(source["document_id"]) > 200):
             raise RagContractError("原文块缺失或不属于允许的商铺文档")
-        excerpt = _text(row["text"], "text")[:MAX_EXCERPT]
+        raw_text = _text(row["text"], "text")
+        excerpt_truncated = len(raw_text) > MAX_EXCERPT
+        excerpt = raw_text[:MAX_EXCERPT]
         filename = _text(source.get("filename"), "filename", limit=255)
         start, end = source.get("char_start"), source.get("char_end")
-        if type(start) is not int or type(end) is not int or not 0 <= start <= end:
+        if type(start) is not int or type(end) is not int or not 0 <= start < end:
             raise RagContractError("来源文本位置无效")
         page = source.get("page_no")
         if page is not None and (type(page) is not int or page < 0):
             raise RagContractError("来源页码无效")
-        section = source.get("heading_path") or None
-        if section is not None:
-            section = _text(section, "section", allow_empty=True)[:200]
+        raw_section = source.get("heading_path") or None
+        section_truncated = False
+        section = None
+        if raw_section is not None:
+            checked_section = _text(raw_section, "section", allow_empty=True)
+            section_truncated = len(checked_section) > MAX_SECTION
+            section = checked_section[:MAX_SECTION]
         items.append(KnowledgeCitation(
             citation_id=citation_id,
             reference=reference(run_id, citation_id),
@@ -218,27 +230,38 @@ def normalize(
             document_id=source["document_id"], filename=filename, page=page, section=section, start=start, end=end,
             score=row["score"],
             excerpt=excerpt,
+            excerpt_truncated=excerpt_truncated,
+            section_truncated=section_truncated,
         ))
 
+    retained = items[:MAX_ITEMS]
     limitations = [
         "知识库答案与摘录是检索结果，不是商户承诺，也未在业务系统核验。",
         f"本轮知识库检索编号为 {run_id}。",
     ]
+    if len(items) > MAX_ITEMS:
+        limitations.append(f"知识库共返回 {len(items)} 条引用，本轮仅展示前 {MAX_ITEMS} 条，其余未展示。")
+    if any(item.excerpt_truncated for item in retained):
+        limitations.append(f"部分知识库原文摘录超过 {MAX_EXCERPT} 字，已截断展示。")
+    if any(item.section_truncated for item in retained):
+        limitations.append(f"部分知识库章节路径超过 {MAX_SECTION} 字，已截断展示。")
     if isinstance(message, str) and message.strip():
         limitations.append("上游返回了附加说明，未作为结论使用。")
     return KnowledgeEvidence(
         shop_id=shop_id, status=SUCCESS, knowledge_base=knowledge_base, run_id=run_id,
-        trace_id=trace_id, citations=items, refused=False, route=route,
+        trace_id=trace_id, citations=retained, refused=False, route=route,
         failure_type=failure, limitations=limitations,
     )
 
 
 def refused(
-    *, shop_id: int, reason: str, status: str = "error", knowledge_base: str = ""
+    *, shop_id: int, reason: str, status: str = "error",
+    knowledge_base: str = "", include_limitation: bool = True,
 ) -> KnowledgeEvidence:
     """未发起检索或检索失败时的显式拒绝，不产生引用。"""
     text = REFUSAL_TEXT.get(reason, REFUSAL_TEXT["error"])
     return KnowledgeEvidence(
         shop_id=shop_id, status=status, knowledge_base=knowledge_base,
-        refused=True, reason=text, limitations=[text],
+        refused=True, reason=text, failure_type=reason,
+        limitations=[text] if include_limitation else [],
     )

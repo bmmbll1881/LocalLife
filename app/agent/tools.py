@@ -1,5 +1,10 @@
 """六个参数受控的异步 StructuredTool。"""
 
+from contextvars import ContextVar
+from copy import deepcopy
+import inspect
+import time
+
 from langchain_core.tools import StructuredTool
 
 from app.agent.adapters import EvidencePage
@@ -23,6 +28,23 @@ NAME_SEARCH_LIMITATIONS = [
     "名称检索未核验距离、实际消费、口碑或优惠资格。",
     "current 记录请求页码，接口未回传页码供核对。",
 ]
+TOOL_CALL_METRICS: ContextVar[dict | None] = ContextVar("locallife_tool_call_metrics", default=None)
+
+
+def accepts_voucher_page(client) -> bool:
+    """判断业务客户端的 estimate_expense 是否支持复用已读取的券页快照。"""
+    if isinstance(client, BusinessAPIClient):
+        return True
+    method = getattr(client, "estimate_expense", None)
+    if not callable(method):
+        return False
+    try:
+        params = inspect.signature(method).parameters
+    except (TypeError, ValueError):
+        return False
+    return "voucher_page" in params or any(
+        param.kind is inspect.Parameter.VAR_KEYWORD for param in params.values()
+    )
 
 
 async def _execute(operation):
@@ -60,21 +82,50 @@ async def _execute(operation):
     }
 
 
-def build_tools(client: BusinessAPIClient, *, remaining=None) -> list[StructuredTool]:
+def build_tools(
+    client: BusinessAPIClient,
+    *,
+    remaining=None,
+    voucher_pages: dict | None = None,
+) -> list[StructuredTool]:
     """用服务端提供的客户端创建工具，不接收模型提供的身份。"""
+    voucher_pages = {} if voucher_pages is None else voucher_pages
 
     async def get_shop_evidence(
         shop_id: int,
         current: int = 1,
     ) -> dict:
-        result = await _execute(
-            client.get_shop_evidence(shop_id, current=current)
-        )
+        metrics = TOOL_CALL_METRICS.get()
+        biz_started = time.monotonic()
+        try:
+            result = await _execute(
+                client.get_shop_evidence(shop_id, current=current)
+            )
+        finally:
+            if metrics is not None:
+                metrics["business_duration_ms"] = round((time.monotonic() - biz_started) * 1000)
         knowledge = getattr(client, "knowledge", None)
-        if result["success"] and current == 1 and knowledge is not None and knowledge.available:
-            available_seconds = max(0, remaining() - 5) if remaining is not None else None
-            evidence = await knowledge.search(shop_id, available_seconds=available_seconds)
-            result["data"]["knowledge"] = evidence.model_dump(mode="json", exclude_none=True)
+        if result["success"] and current == 1 and knowledge is not None:
+            if getattr(knowledge, "available", False) and callable(getattr(knowledge, "search", None)):
+                available_seconds = max(0, remaining() - 5) if remaining is not None else None
+                kn_started = time.monotonic()
+                evidence = await knowledge.search(shop_id, available_seconds=available_seconds)
+                if metrics is not None:
+                    metrics["knowledge_duration_ms"] = round((time.monotonic() - kn_started) * 1000)
+                    if evidence.refused:
+                        failure_type = evidence.failure_type
+                        metrics["knowledge_error_code"] = (
+                            failure_type
+                            if failure_type in {"timeout", "unavailable", "malformed", "scope_denied"}
+                            else "knowledge_refused"
+                        )
+                    else:
+                        metrics["knowledge_error_code"] = None
+                result["data"]["knowledge"] = evidence.model_dump(mode="json", exclude_none=True)
+            elif callable(getattr(knowledge, "disabled", None)):
+                result["data"]["knowledge"] = knowledge.disabled(shop_id).model_dump(
+                    mode="json", exclude_none=True
+                )
         return result
 
     async def search_shops(
@@ -106,7 +157,11 @@ def build_tools(client: BusinessAPIClient, *, remaining=None) -> list[Structured
         )
 
     async def list_vouchers(shop_id: int) -> dict:
-        return await _execute(client.list_vouchers(shop_id))
+        voucher_pages.pop(shop_id, None)
+        result = await _execute(client.list_vouchers(shop_id))
+        if result["success"]:
+            voucher_pages[shop_id] = deepcopy(result["data"])
+        return result
 
     async def estimate_expense(
         shop_id: int,
@@ -115,6 +170,8 @@ def build_tools(client: BusinessAPIClient, *, remaining=None) -> list[Structured
         voucher_id: int | None = None,
         conditions_confirmed: bool = False,
     ) -> dict:
+        page = voucher_pages.get(shop_id)
+        snapshot = {"voucher_page": page} if page is not None and accepts_voucher_page(client) else {}
         return await _execute(
             client.estimate_expense(
                 shop_id,
@@ -122,6 +179,7 @@ def build_tools(client: BusinessAPIClient, *, remaining=None) -> list[Structured
                 people=people,
                 voucher_id=voucher_id,
                 conditions_confirmed=conditions_confirmed,
+                **snapshot,
             )
         )
 

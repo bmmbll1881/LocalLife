@@ -15,5 +15,4 @@ dist/
 !.env.example
 reports/*.xml
 reports/agent-tutorial/
-runtime/redis/*.exe
 .serena/

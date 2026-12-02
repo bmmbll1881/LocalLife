@@ -143,10 +143,12 @@ def budget_turns(client, mode, actor, shop_ids, preference, *, note_id, voucher_
         for suggestion in decision["suggestions"]:
             assert suggestion["budget_match"] == candidates[suggestion["shop_id"]]["budget_match"]
         note, = next(page["items"] for page in decision["evidence"] if page["shop_id"] == cheap)
-        voucher, = next(page["items"] for page in decision["vouchers"] if page["shop_id"] == cheap)
         assert note["source_reference"] == f"blog:{note_id}" and not note["merchant_verified"]
-        assert voucher["source"]["reference"] == f"voucher:{voucher_id}" and voucher["eligibility"] == "unverified"
+        pages = {page["shop_id"]: page for page in decision["vouchers"]}
+        assert set(pages) == set(recommended)
         if index == 1:
+            voucher, = pages[cheap]["items"]
+            assert voucher["source"]["reference"] == f"voucher:{voucher_id}" and voucher["eligibility"] == "unverified"
             suggestion = decision["suggestions"][0]
             assert suggestion["citations"] == [f"blog:{note_id}"] and suggestion["voucher_ids"] == [voucher_id]
     assert first["session_id"] == second["session_id"]
@@ -285,8 +287,7 @@ def confirmed_bill(client, mode):
 def expired_voucher(client, mode):
     result = decision(client, mode, conditions=BASE | {"preference_text": "展馆"},
                       bill_amount_fen=200, conditions_confirmed=True)
-    expense, = result["expenses"]
-    assert expense["assessment"] == "unavailable" and expense["estimated_amount"] is None
+    assert not result["expenses"] and not result["suggestions"][0]["voucher_ids"]
     assert result["vouchers"][0]["items"][0]["validity"] == "expired"
     return metrics(result, amount_checks=1)
 

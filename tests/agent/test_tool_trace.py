@@ -99,3 +99,80 @@ def test_trace_is_bounded_and_uses_fixed_values(caplog):
     assert all(event["duration_ms"] >= 0 for event in entry["tools"])
     for secret in ("secret-search", "private-tool-name", "private-error"):
         assert secret not in message
+
+
+def test_evidence_trace_splits_business_and_knowledge_durations():
+    from app.agent.adapters import EvidencePage
+    from app.agent.rag_evidence import KnowledgeEvidence, refused
+
+    class FakeKnowledge:
+        available = True
+
+        def __init__(self, outcome):
+            self.outcome = outcome
+
+        async def search(self, shop_id, *, available_seconds=None):
+            await asyncio.sleep(0.06)
+            return self.outcome
+
+    class EvidenceClient:
+        def __init__(self, outcome):
+            self.knowledge = FakeKnowledge(outcome)
+
+        async def get_shop_evidence(self, shop_id, current=1):
+            return EvidencePage(shop_id=shop_id, current=current, items=[], limitations=[])
+
+    trace = TurnTrace("pipeline")
+    context = AgentContext(
+        EvidenceClient(KnowledgeEvidence(shop_id=1, status="success", refused=False)),
+        trace=trace,
+    )
+    result = asyncio.run(context.call_tool("get_shop_evidence", shop_id=1))
+    assert result["success"] is True
+    assert len(trace.events) == 2
+    assert trace.events[0]["tool"] == "get_shop_evidence"
+    assert trace.events[0]["source"] == "business"
+    assert trace.events[0]["error_code"] is None
+    assert trace.events[0]["duration_ms"] < 40
+    assert trace.events[1]["tool"] == "get_shop_evidence"
+    assert trace.events[1]["source"] == "knowledge"
+    assert trace.events[1]["error_code"] is None
+    assert trace.events[1]["duration_ms"] >= 40
+
+    trace_timeout = TurnTrace("pipeline")
+    ctx_timeout = AgentContext(
+        EvidenceClient(refused(shop_id=1, reason="timeout")),
+        trace=trace_timeout,
+    )
+    asyncio.run(ctx_timeout.call_tool("get_shop_evidence", shop_id=1))
+    assert trace_timeout.events[1]["source"] == "knowledge"
+    assert trace_timeout.events[1]["error_code"] == "timeout"
+
+
+def test_model_planner_never_receives_note_or_knowledge_excerpts():
+    from langchain_core.language_models.fake_chat_models import FakeListChatModel
+    from app.agent.graph import initial_state
+    from app.agent.planner import ModelPlanner
+    from app.agent.schemas import DecisionRequest
+
+    seen_prompts = []
+
+    class SpyModel(FakeListChatModel):
+        async def ainvoke(self, messages, *args, **kwargs):
+            seen_prompts.extend(str(msg.content) for msg in messages)
+            return await super().ainvoke(messages, *args, **kwargs)
+
+    state = initial_state(DecisionRequest(people=2, preference_text="美食"),
+                          bill_amount_fen=10000, conditions_confirmed=True)
+    state["candidates"] = [{"shop_id": 1}]
+    state["evidence"] = [{
+        "shop_id": 1,
+        "items": [{"excerpt": "UNTRUSTED_BLOG_SENTINEL"}],
+        "knowledge": {"citations": [{"excerpt": "UNTRUSTED_KNOWLEDGE_SENTINEL"}]},
+    }]
+    planner = ModelPlanner(SpyModel(responses=['{"first":"voucher"}']))
+    role = asyncio.run(planner.prioritize(state, AgentContext(FakeClient())))
+    assert role.value == "voucher"
+    joined = "\n".join(seen_prompts)
+    assert "UNTRUSTED_BLOG_SENTINEL" not in joined
+    assert "UNTRUSTED_KNOWLEDGE_SENTINEL" not in joined

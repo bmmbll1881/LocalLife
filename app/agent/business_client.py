@@ -268,6 +268,7 @@ class BusinessAPIClient:
         people: int,
         voucher_id: int | None = None,
         conditions_confirmed: bool = False,
+        voucher_page: dict | None = None,
     ) -> dict:
         args = EstimateExpenseInput(
             shop_id=shop_id,
@@ -278,9 +279,9 @@ class BusinessAPIClient:
         )
 
         if args.voucher_id is not None:
-            vouchers = await self.list_vouchers(args.shop_id)
-            if not any(
-                item["voucher_id"] == args.voucher_id
+            vouchers = voucher_page if voucher_page is not None else await self.list_vouchers(args.shop_id)
+            if vouchers["shop_id"] != args.shop_id or not any(
+                item["shop_id"] == args.shop_id and item["voucher_id"] == args.voucher_id
                 for item in vouchers["items"]
             ):
                 raise BusinessAPIError(

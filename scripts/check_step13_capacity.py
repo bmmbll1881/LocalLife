@@ -31,7 +31,6 @@ from tests.redis_namespace import RawRedis
 
 LEVELS = (1, 5, 10, 15)
 TURN = {"orchestration": "supervisor", "conditions": BASE, "memory_enabled": True}
-REDIS_EXE = Path(__file__).resolve().parents[1] / "runtime/redis/redis-server.exe"
 MYSQL_TABLES = ("tb_user", "tb_shop", "tb_shop_type", "tb_blog", "tb_voucher",
                 "tb_agent_storage", "tb_agent_session", "tb_agent_turn", "tb_agent_memory")
 
@@ -243,12 +242,31 @@ def _mysql_contents(engine):
     return result
 
 
+def _redis_executable():
+    configured = os.environ.get("LOCALLIFE_REDIS_SERVER")
+    if configured:
+        executable = Path(configured)
+        if not executable.is_file():
+            raise RuntimeError(f"LOCALLIFE_REDIS_SERVER does not point to an existing file: {executable}")
+        return executable.resolve()
+
+    shared = Path(__file__).resolve().parents[2] / "dev-services/redis/redis-server.exe"
+    if shared.is_file():
+        return shared
+    executable = shutil.which("redis-server.exe")
+    if executable:
+        return Path(executable).resolve()
+    raise RuntimeError(
+        f"redis-server.exe not found. Set LOCALLIFE_REDIS_SERVER, install it at {shared}, or add it to PATH."
+    )
+
+
 @contextmanager
 def _isolated_redis(folder):
     with socket.socket() as holder:
         holder.bind(("127.0.0.1", 0))
         port = holder.getsockname()[1]
-    process = subprocess.Popen([str(REDIS_EXE), "--bind", "127.0.0.1", "--port", str(port),
+    process = subprocess.Popen([str(_redis_executable()), "--bind", "127.0.0.1", "--port", str(port),
                                 "--save", "", "--appendonly", "no"], cwd=folder,
                                creationflags=subprocess.CREATE_NO_WINDOW,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

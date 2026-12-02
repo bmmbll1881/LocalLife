@@ -113,7 +113,13 @@ def recall_episode(query: str, candidates, *, now: datetime):
     return best[-1] if best else None
 
 
-def apply_memory(conditions: DecisionRequest, profile: MemoryItem | None, candidates):
+def apply_memory(
+    conditions: DecisionRequest,
+    profile: MemoryItem | None,
+    candidates,
+    *,
+    skip_fields: frozenset[str] = frozenset(),
+):
     updates = {}
     used = []
     if profile is not None:
@@ -121,7 +127,7 @@ def apply_memory(conditions: DecisionRequest, profile: MemoryItem | None, candid
         fields = {}
         for key in ("budget_per_person_fen", "radius_m"):
             value = getattr(preference, key)
-            if getattr(conditions, key) is None and value is not None:
+            if getattr(conditions, key) is None and key not in skip_fields and value is not None:
                 fields[key] = value
         if conditions.preference_text is None and preference.category:
             fields.update(preference_text=preference.category, search_keyword=preference.category)
@@ -140,7 +146,7 @@ def apply_memory(conditions: DecisionRequest, profile: MemoryItem | None, candid
         fields = {}
         for key in ("people", "budget_per_person_fen", "radius_m"):
             value = getattr(match.episode, key)
-            if getattr(conditions, key) is None and key not in updates and value is not None:
+            if getattr(conditions, key) is None and key not in updates and key not in skip_fields and value is not None:
                 fields[key] = value
         updates.update(fields)
         if fields:

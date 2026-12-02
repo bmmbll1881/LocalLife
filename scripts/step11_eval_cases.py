@@ -238,7 +238,7 @@ def conflict_budget_raise_then_lower(client, mode):
     assert [item["shop_id"] for item in second["decision"]["suggestions"]] == [1, 2, 3]
     assert [item["shop_id"] for item in third["decision"]["suggestions"]] == [1, 3]
     assert third["turn_index"] == 3 and third["conditions"]["people"] == 2
-    assert all(item["decision"]["tool_calls"] == 8 for item in (first, second, third))
+    assert tuple(item["decision"]["tool_calls"] for item in (first, second, third)) == (7, 8, 7)
     second_reason = next(item["budget_match"]["reason"] for item in second["decision"]["candidates"]
                          if item["shop_id"] == 2)
     assert "以内" in second_reason
@@ -264,11 +264,10 @@ def conflict_preference_switch_bill(client, mode):
     assert len(first["decision"]["expenses"]) == 2 and not first["decision"]["errors"]
     assert second["bill_amount_fen"] == 3001 and not second["conditions_confirmed"]
     assert [item["shop_id"] for item in second["decision"]["suggestions"]] == [4]
-    expense, = second["decision"]["expenses"]
-    assert expense["assessment"] == "unavailable" and expense["estimated_amount"] is None
+    assert not second["decision"]["expenses"] and not second["decision"]["suggestions"][0]["voucher_ids"]
     page = next(page for page in second["decision"]["vouchers"] if page["shop_id"] == 4)
     assert page["items"][0]["voucher_id"] == 203 and page["items"][0]["validity"] == "expired"
-    assert second["decision"]["tool_calls"] == 5
+    assert second["decision"]["tool_calls"] == 4
     return m(first["decision"], second["decision"], conflict_checks=6, amount_checks=3, citation_checks=1)
 
 
@@ -296,7 +295,7 @@ def tool_failure_evidence_partial(client, mode):
     assert [item["shop_id"] for item in result["suggestions"]] == [1, 2, 3]
     suggestions = {item["shop_id"]: item for item in result["suggestions"]}
     assert suggestions[1]["citations"] == ["blog:101"] and suggestions[2]["citations"] == []
-    assert "本轮无证据可引用。" in suggestions[2]["limitations"]
+    assert "该店口碑取证失败，本轮未取得口碑资料。" in suggestions[2]["limitations"]
     assert _error_scopes(result) == ["get_shop_evidence:shop:2"]
     assert result["tool_calls"] == 8
     return m(result, tool_failure_checks=4, citation_checks=2)
@@ -308,7 +307,7 @@ def tool_failure_vouchers_all(client, mode):
     assert result["status"] == "completed" and result["vouchers"] == []
     assert [item["shop_id"] for item in result["suggestions"]] == [1, 2, 3]
     assert all(item["voucher_ids"] == [] for item in result["suggestions"])
-    assert all("本轮未取得该店优惠资料。" in item["limitations"] for item in result["suggestions"])
+    assert all("该店优惠资料读取失败，本轮未取得优惠资料。" in item["limitations"] for item in result["suggestions"])
     assert len(_error_scopes(result)) == 3 and result["tool_calls"] == 8
     return m(result, tool_failure_checks=4)
 

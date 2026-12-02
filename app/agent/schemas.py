@@ -2,8 +2,13 @@
 
 from datetime import datetime
 from typing import Literal, Self
+import unicodedata
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+def normalize_grounding(value: str) -> str:
+    return "".join(unicodedata.normalize("NFKC", value).casefold().split())
 
 
 class AgentModel(BaseModel):
@@ -80,7 +85,8 @@ class DecisionRequest(AgentModel):
         if self.search_keyword is not None and (
             self.preference_text is None
             or (self.search_keyword and (
-                not self.search_keyword.strip() or self.search_keyword not in self.preference_text
+                not normalize_grounding(self.search_keyword)
+                or normalize_grounding(self.search_keyword) not in normalize_grounding(self.preference_text)
             ))
         ):
             raise ValueError("检索词必须来自偏好原话")

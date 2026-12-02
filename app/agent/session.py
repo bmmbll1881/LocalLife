@@ -1,6 +1,7 @@
 ﻿"""多轮会话入口及供单进程调用和测试使用的内存存储。"""
 
 import asyncio
+from collections.abc import Iterable
 import time
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field, replace
@@ -34,6 +35,7 @@ def _bill_field():
 
 
 Orchestration = Literal["pipeline", "supervisor", "model_planner"]
+ClearableField = Literal["budget_per_person_fen", "radius_m", "location", "bill_amount_fen"]
 
 
 class TurnInput(AgentModel):
@@ -43,6 +45,11 @@ class TurnInput(AgentModel):
     text: str | None = Field(default=None, min_length=1, max_length=MAX_TEXT)
     conditions: DecisionRequest | None = None
     location: tuple[Longitude, Latitude] | None = None
+    clear_fields: list[ClearableField] = Field(
+        default_factory=list,
+        max_length=4,
+        exclude_if=lambda value: not value,
+    )
     reset: bool = False
     orchestration: Orchestration = "pipeline"
     bill_amount_fen: int | None = _bill_field()
@@ -53,8 +60,23 @@ class TurnInput(AgentModel):
     def validate_input(self):
         if self.text is not None and self.conditions is not None:
             raise ValueError("text 与 conditions 不能同时提供")
+        if len(set(self.clear_fields)) != len(self.clear_fields):
+            raise ValueError("clear_fields 不能包含重复字段")
+        cleared = set(self.clear_fields)
+        if "budget_per_person_fen" in cleared and self.conditions is not None and self.conditions.budget_per_person_fen is not None:
+            raise ValueError("不能同时设置并清空 budget_per_person_fen")
+        if "radius_m" in cleared and self.conditions is not None and self.conditions.radius_m is not None:
+            raise ValueError("不能同时设置并清空 radius_m")
+        if "location" in cleared and (
+            self.location is not None
+            or (self.conditions is not None and (self.conditions.longitude is not None or self.conditions.latitude is not None))
+        ):
+            raise ValueError("不能同时设置并清空 location")
+        if "bill_amount_fen" in cleared and self.bill_amount_fen is not None:
+            raise ValueError("不能同时设置并清空 bill_amount_fen")
         inputs = (self.text, self.conditions,
-                  self.bill_amount_fen, self.conditions_confirmed)
+                  self.bill_amount_fen, self.conditions_confirmed,
+                  self.clear_fields or None)
         if all(value is None for value in inputs):
             raise ValueError("至少提供一项轮次输入")
         if self.location is not None and self.text is None:
@@ -73,7 +95,7 @@ class TurnRecord(AgentModel):
 
     turn_index: int = Field(strict=True, ge=1)
     user_text: str | None = None
-    conditions: DecisionRequest
+    conditions: DecisionRequest = Field(description="本轮合并后的显式条件，不含长期记忆补入值")
     bill_amount_fen: int | None = _bill_field()
     conditions_confirmed: bool = False
     orchestration: Orchestration
@@ -104,38 +126,70 @@ class TurnResult(AgentModel):
 
     session_id: str = Field(min_length=1, max_length=64)
     turn_index: int = Field(strict=True, ge=1)
-    conditions: DecisionRequest
+    conditions: DecisionRequest = Field(description="本轮实际用于决策的条件，可含长期记忆补入值")
     bill_amount_fen: int | None = _bill_field()
     conditions_confirmed: bool
     orchestration: Orchestration
     decision: dict[str, Any]
     memory: list[MemoryUse] = Field(default_factory=list, exclude_if=lambda value: not value)
-    explicit_conditions: DecisionRequest | None = Field(default=None, exclude_if=lambda value: value is None)
+    explicit_conditions: DecisionRequest | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description="长期记忆改变决策条件时，返回记忆补入前的显式条件",
+    )
+
+
+def derived_session_id(user_id: int, key_digest: str) -> str:
+    return sha256(f"locallife-turn:{user_id}:{key_digest}".encode()).hexdigest()[:32]
 
 
 @dataclass(frozen=True)
 class TurnKey:
     digest: str
     fingerprint: str
+    accepted_fingerprints: frozenset[str] = field(default_factory=frozenset)
 
     @classmethod
     def from_request(cls, key: str, request: TurnRequest):
-        return cls(
-            sha256(key.encode("utf-8")).hexdigest(),
-            sha256(request.model_dump_json().encode("utf-8")).hexdigest(),
-        )
+        digest = sha256(key.encode("utf-8")).hexdigest()
+        fingerprint = sha256(request.model_dump_json().encode("utf-8")).hexdigest()
+        derived = derived_session_id(request.user_id, digest)
+        accepted = {fingerprint}
+        if request.session_id is None:
+            accepted.add(
+                sha256(
+                    request.model_copy(update={"session_id": derived}).model_dump_json().encode("utf-8")
+                ).hexdigest()
+            )
+        elif request.session_id == derived:
+            accepted.add(
+                sha256(
+                    request.model_copy(update={"session_id": None}).model_dump_json().encode("utf-8")
+                ).hexdigest()
+            )
+        return cls(digest, fingerprint, frozenset(accepted))
 
     def check(self, fingerprint: str):
-        if fingerprint != self.fingerprint:
+        if fingerprint != self.fingerprint and fingerprint not in self.accepted_fingerprints:
             raise SessionConflict("idempotency_conflict", "幂等键已用于不同的轮次输入。")
 
 
 def merge_conditions(
-    current: DecisionRequest, update: DecisionRequest
+    current: DecisionRequest,
+    update: DecisionRequest,
+    *,
+    clear_fields: Iterable[str] = (),
 ) -> DecisionRequest:
-    """只覆盖 update 中非 None 的字段；用于多轮条件合并。"""
+    """只覆盖 update 中非 None 的字段，并按 clear_fields 显式清空指定字段。"""
     values = current.model_dump()
-    if update.preference_text is not None:
+    cleared = set(clear_fields)
+    if "budget_per_person_fen" in cleared:
+        values["budget_per_person_fen"] = None
+    if "radius_m" in cleared:
+        values["radius_m"] = None
+    if "location" in cleared:
+        values["longitude"] = None
+        values["latitude"] = None
+    if update.preference_text is not None and update.preference_text != current.preference_text:
         values.pop("search_keyword", None)
     values.update(update.model_dump(exclude_none=True))
     return DecisionRequest.model_validate(values)
@@ -149,7 +203,8 @@ class AgentSession:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     in_flight: int = 0
     last_seen: float = 0.0
-    replays: dict[str, tuple[str, TurnResult]] = field(default_factory=dict)
+    replays: dict[str, tuple[str, TurnResult | None]] = field(default_factory=dict)
+    max_replays: int = 100
 
     async def replay(self, key: TurnKey) -> TurnResult | None:
         entry = self.replays.get(key.digest)
@@ -157,12 +212,32 @@ class AgentSession:
             return None
         fingerprint, result = entry
         key.check(fingerprint)
+        if result is None:
+            raise SessionConflict(
+                "idempotency_expired",
+                "该幂等键的历史回执已超出保留上限，请更换幂等键后重试。",
+            )
         return result.model_copy(deep=True)
+
+    def _prune_replays(self):
+        full = [digest for digest, (_, result) in self.replays.items() if result is not None]
+        excess = len(full) - self.max_replays
+        for digest in full[:max(excess, 0)]:
+            fingerprint, _ = self.replays[digest]
+            self.replays[digest] = (fingerprint, None)
+        max_entries = max(self.max_replays * 10, 1000)
+        if len(self.replays) > max_entries:
+            drop_count = len(self.replays) - max_entries
+            tombstones = [digest for digest, (_, result) in self.replays.items() if result is None]
+            for digest in tombstones[:drop_count]:
+                del self.replays[digest]
 
     async def commit(self, state: SessionState, result: TurnResult,
                      key: TurnKey | None, *, reset: bool, episode: Episode | None = None):
         if key is not None:
+            self.replays.pop(key.digest, None)
             self.replays[key.digest] = (key.fingerprint, result.model_copy(deep=True))
+            self._prune_replays()
         self.state = state
 
 
@@ -190,7 +265,11 @@ class SessionTurn(Protocol):
 
 
 class SessionStore(Protocol):
-    """一次 acquire 内串行读写同一用户的同一会话。"""
+    """一次 acquire 内串行读写同一用户的同一会话。
+
+    可选的长期记忆能力由实现方提供（如 MySQLSessionStore 的 memory_context）；
+    InMemorySessionStore 不持久化长期记忆，开启 memory_enabled 时保持为空。
+    """
 
     max_turns: int
 
@@ -209,13 +288,15 @@ class InMemorySessionStore:
         *,
         max_sessions: int = 1000,
         max_turns: int = 20,
+        max_replays: int = 100,
         ttl_seconds: float = 3600.0,
         clock=time.monotonic,
     ):
-        if max_sessions < 1 or max_turns < 1 or ttl_seconds <= 0:
-            raise ValueError("会话容量、轮次和 TTL 参数必须为正数")
+        if max_sessions < 1 or max_turns < 1 or max_replays < 1 or ttl_seconds <= 0:
+            raise ValueError("会话容量、轮次、回执保留数和 TTL 参数必须为正数")
         self.max_sessions = max_sessions
         self.max_turns = max_turns
+        self.max_replays = max_replays
         self.ttl_seconds = ttl_seconds
         self._clock = clock
         self._sessions: dict[tuple[int, str], AgentSession] = {}
@@ -247,7 +328,7 @@ class InMemorySessionStore:
             session_id=session_id, user_id=user_id,
             created_at=now, updated_at=now,
         )
-        return AgentSession(state=state, last_seen=self._clock())
+        return AgentSession(state=state, last_seen=self._clock(), max_replays=self.max_replays)
 
     @asynccontextmanager
     async def acquire(self, user_id: int, session_id: str, *, auth_epoch: int | None = None):
@@ -308,10 +389,7 @@ async def run_turn(
     key = TurnKey.from_request(idempotency_key, request) if idempotency_key is not None else None
     session_id = request.session_id
     if session_id is None:
-        session_id = (
-            sha256(f"locallife-turn:{request.user_id}:{key.digest}".encode()).hexdigest()[:32]
-            if key is not None else uuid4().hex
-        )
+        session_id = derived_session_id(request.user_id, key.digest) if key is not None else uuid4().hex
     async with store.acquire(request.user_id, session_id, auth_epoch=auth_epoch) as session:
         if key is not None:
             replay = await session.replay(key)
@@ -340,19 +418,45 @@ async def run_turn(
             update = request.conditions
 
         base = DecisionRequest() if request.reset else session.state.conditions
-        explicit_conditions = merge_conditions(base, update)
+        explicit_conditions = merge_conditions(base, update, clear_fields=request.clear_fields)
         next_conditions = explicit_conditions
         memory_uses = []
+        turn_limitations: list[str] = []
+        memory_read_failed = False
         memory_reader = getattr(session, "memory_context", None) if request.memory_enabled else None
         if memory_reader is not None:
-            profile, candidates = await memory_reader()
-            next_conditions, memory_uses = apply_memory(explicit_conditions, profile, candidates)
+            deadline = asyncio.timeout(_remaining(budget, started))
+            try:
+                async with deadline:
+                    profile, candidates = await memory_reader()
+            except asyncio.CancelledError:
+                raise
+            except SessionConflict:
+                raise
+            except TimeoutError as error:
+                if deadline.expired():
+                    raise RunLimitExceeded("timeout", "本轮运行时间已达上限。") from error
+                _remaining(budget, started)
+                memory_read_failed = True
+                turn_limitations.append("长期记忆读取失败，本轮未应用长期记忆。")
+            except Exception:
+                _remaining(budget, started)
+                memory_read_failed = True
+                turn_limitations.append("长期记忆读取失败，本轮未应用长期记忆。")
+            else:
+                next_conditions, memory_uses = apply_memory(
+                    explicit_conditions,
+                    profile,
+                    candidates,
+                    skip_fields=frozenset(request.clear_fields),
+                )
         previous_bill = None if request.reset else session.state.bill_amount_fen
-        next_bill = (
-            request.bill_amount_fen
-            if request.bill_amount_fen is not None
-            else previous_bill
-        )
+        if "bill_amount_fen" in request.clear_fields:
+            next_bill = None
+        elif request.bill_amount_fen is not None:
+            next_bill = request.bill_amount_fen
+        else:
+            next_bill = previous_bill
         previous_confirmed = (
             False if request.reset else session.state.conditions_confirmed
         )
@@ -396,8 +500,16 @@ async def run_turn(
                 trace=trace,
             )
         status = decision.get("status")
+        if status == "failed":
+            for error in decision.get("errors", []):
+                if error["code"] == "timeout":
+                    raise RunLimitExceeded("timeout", error["message"])
         if status not in {"needs_input", "completed", "failed"}:
             raise ValueError("决策图返回未知状态")
+        if turn_limitations:
+            decision = decision | {
+                "limitations": list(dict.fromkeys([*decision.get("limitations", []), *turn_limitations]))
+            }
 
         now = datetime.now(timezone.utc)
         index = 1 if request.reset else len(session.state.turns) + 1
@@ -434,7 +546,12 @@ async def run_turn(
             "updated_at": now,
         })
         episode = None
-        if memory_reader is not None and status == "completed" and next_conditions == explicit_conditions:
+        if (
+            memory_reader is not None
+            and not memory_read_failed
+            and status == "completed"
+            and next_conditions == explicit_conditions
+        ):
             episode = Episode.from_conditions(explicit_conditions, base, record.suggestion_count)
         if episode is None:
             await session.commit(next_state, result, key, reset=request.reset)

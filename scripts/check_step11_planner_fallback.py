@@ -97,7 +97,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--output", type=Path,
-        default=Path("reports/agent-tutorial/step-11-planner-fallback.json"),
+        default=Path("reports/agent-eval/step-11-planner-fallback.json"),
     )
     args = parser.parse_args()
     report = {

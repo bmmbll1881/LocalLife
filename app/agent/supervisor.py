@@ -97,7 +97,8 @@ class Supervisor:
             AgentRole.SHOP_DISCOVERY: ("request",),
             AgentRole.EVIDENCE: ("candidates",),
             AgentRole.VOUCHER: ("candidates", "request", "bill_amount_fen", "conditions_confirmed"),
-            AgentRole.VERIFICATION: ("candidates", "evidence", "vouchers", "expenses"),
+            AgentRole.VERIFICATION: ("candidates", "evidence", "vouchers", "expenses", "request",
+                                     "bill_amount_fen", "conditions_confirmed", "suggestions", "errors"),
         }[role]
         task = TaskRequest(task_id=f"{role.value}:{context.handoffs}", role=role, depth=1,
                            payload={key: state[key] for key in payload_keys})

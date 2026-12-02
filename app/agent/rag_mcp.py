@@ -7,9 +7,11 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 import json
 import logging
 import os
+import time
 
 
 log = logging.getLogger("locallife.agent.rag")
@@ -17,6 +19,7 @@ log = logging.getLogger("locallife.agent.rag")
 PROTOCOL_VERSION = "2025-06-18"
 CLIENT_INFO = {"name": "locallife-agent", "version": "1.0.0"}
 MAX_MESSAGE = 1_000_000
+DEFAULT_ALLOWED_TOOLS = frozenset({"query_knowledge", "get_query_run"})
 #: 只继承运行 Python 子进程必需的非敏感变量。
 ENV_ALLOWLIST = (
     "PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "TEMP", "TMP",
@@ -48,7 +51,7 @@ def child_environment(extra: dict[str, str] | None = None) -> dict[str, str]:
 
 
 class StdioMcpClient:
-    """一个子进程对应一条 MCP 会话；调用被串行化，异常后整条会话重建。"""
+    """一个子进程对应一条支持请求编号多路复用的 MCP 会话。"""
 
     def __init__(
         self,
@@ -58,6 +61,7 @@ class StdioMcpClient:
         env: dict[str, str] | None = None,
         cwd: str | None = None,
         timeout: float = 12.0,
+        allowed_tools: frozenset[str] = DEFAULT_ALLOWED_TOOLS,
     ):
         if not command:
             raise ValueError("MCP 命令不能为空")
@@ -68,9 +72,13 @@ class StdioMcpClient:
         self.env = child_environment(env)
         self.cwd = cwd or None
         self.timeout = timeout
+        self.allowed_tools = frozenset(allowed_tools)
         self._process: asyncio.subprocess.Process | None = None
-        self._lock = asyncio.Lock()
+        self._io_lock = asyncio.Lock()
+        self._queue_lock = asyncio.Lock()
         self._next_id = 0
+        self._pending: dict[int, asyncio.Future[dict]] = {}
+        self._reader_task: asyncio.Task | None = None
         self._stderr_task: asyncio.Task | None = None
 
     # ------------------------------------------------------------ 生命周期
@@ -79,9 +87,36 @@ class StdioMcpClient:
     def running(self) -> bool:
         return self._process is not None and self._process.returncode is None
 
-    async def _start(self) -> None:
-        if self.running:
+    @asynccontextmanager
+    async def acquire(self, *, wait_timeout: float | None = None):
+        """串行排队等待使用共享 MCP 会话；排队阶段不占用单次调用超时。"""
+        if wait_timeout is not None and wait_timeout <= 0:
+            raise McpTimeout("知识库检索超时")
+        if wait_timeout is None:
+            await self._queue_lock.acquire()
+        else:
+            try:
+                async with asyncio.timeout(wait_timeout):
+                    await self._queue_lock.acquire()
+            except TimeoutError:
+                raise McpTimeout("知识库检索超时") from None
+        try:
+            yield
+        finally:
+            self._queue_lock.release()
+
+    def _fail_pending(self, error: BaseException) -> None:
+        pending = list(self._pending.items())
+        self._pending.clear()
+        for _, future in pending:
+            if not future.done():
+                future.set_exception(error)
+
+    async def _start(self, *, timeout: float) -> None:
+        if self.running and self._reader_task is not None and not self._reader_task.done():
             return
+        await self._shutdown(force=True)
+        started = time.monotonic()
         try:
             self._process = await asyncio.create_subprocess_exec(
                 self.command, *self.args,
@@ -95,21 +130,40 @@ class StdioMcpClient:
             )
         except (OSError, ValueError) as error:
             raise McpTransportError("无法启动知识库 MCP 服务") from error
+        process = self._process
         self._stderr_task = asyncio.create_task(self._drain_stderr())
+        self._reader_task = asyncio.create_task(self._reader_loop(process))
         self._next_id = 0
         try:
-            result = await self._request("initialize", {
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": dict(CLIENT_INFO),
+            remaining = timeout - (time.monotonic() - started)
+            if remaining <= 0:
+                raise TimeoutError
+            self._next_id += 1
+            request_id = self._next_id
+            future: asyncio.Future[dict] = asyncio.get_running_loop().create_future()
+            self._pending[request_id] = future
+            await self._send_unlocked({
+                "jsonrpc": "2.0", "id": request_id, "method": "initialize",
+                "params": {
+                    "protocolVersion": PROTOCOL_VERSION,
+                    "capabilities": {},
+                    "clientInfo": dict(CLIENT_INFO),
+                },
             })
-        except Exception:
-            await self._shutdown()
+            async with asyncio.timeout(remaining):
+                result = await future
+        except TimeoutError:
+            self._pending.pop(request_id, None)
+            await self._shutdown(force=True, expected_process=process)
+            raise McpTimeout("知识库检索超时") from None
+        except BaseException:
+            self._pending.pop(request_id, None)
+            await self._shutdown(force=True, expected_process=process)
             raise
         if not isinstance(result, dict) or "protocolVersion" not in result:
-            await self._shutdown()
+            await self._shutdown(force=True, expected_process=process)
             raise McpTransportError("MCP 初始化响应不符合协议")
-        await self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        await self._send_unlocked({"jsonrpc": "2.0", "method": "notifications/initialized"})
 
     async def _drain_stderr(self) -> None:
         """必须持续读取，否则子进程写满管道会被阻塞。内容不写日志。"""
@@ -122,15 +176,20 @@ class StdioMcpClient:
         except (asyncio.CancelledError, OSError):
             return
 
-    async def _shutdown(self) -> None:
+    async def _shutdown(self, *, force: bool = False, expected_process=None) -> None:
+        if expected_process is not None and self._process is not expected_process:
+            return
         process, self._process = self._process, None
-        task, self._stderr_task = self._stderr_task, None
-        if task is not None:
-            task.cancel()
-            try:
-                await task
-            except (asyncio.CancelledError, Exception):
-                pass
+        reader, self._reader_task = self._reader_task, None
+        stderr, self._stderr_task = self._stderr_task, None
+        self._fail_pending(McpTransportError("MCP 会话已关闭"))
+        for task in (reader, stderr):
+            if task is not None:
+                task.cancel()
+                try:
+                    await task
+                except (asyncio.CancelledError, Exception):
+                    pass
         if process is None:
             return
         try:
@@ -139,22 +198,28 @@ class StdioMcpClient:
         except (OSError, RuntimeError):
             pass
         if process.returncode is None:
-            try:
-                await asyncio.wait_for(process.wait(), timeout=3)
-            except (TimeoutError, asyncio.TimeoutError):
-                process.kill()
+            if not force:
                 try:
-                    await asyncio.wait_for(process.wait(), timeout=3)
+                    await asyncio.wait_for(process.wait(), timeout=1.0)
+                    return
                 except (TimeoutError, asyncio.TimeoutError):
                     pass
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+            try:
+                await asyncio.wait_for(process.wait(), timeout=0.5)
+            except (TimeoutError, asyncio.TimeoutError):
+                pass
 
     async def close(self) -> None:
-        async with self._lock:
-            await self._shutdown()
+        async with self._io_lock:
+            await self._shutdown(force=False)
 
     # ------------------------------------------------------------ 报文
 
-    async def _send(self, message: dict) -> None:
+    async def _send_unlocked(self, message: dict) -> None:
         process = self._process
         if process is None or process.stdin is None or process.returncode is not None:
             raise McpTransportError("MCP 会话未运行")
@@ -165,76 +230,112 @@ class StdioMcpClient:
         except (OSError, RuntimeError, ConnectionError) as error:
             raise McpTransportError("无法写入 MCP 服务") from error
 
-    async def _read_response(self, request_id: int) -> dict:
-        process = self._process
-        if process is None or process.stdout is None:
-            raise McpTransportError("MCP 会话未运行")
-        while True:
-            try:
-                line = await process.stdout.readline()
-            except (OSError, ValueError) as error:
-                raise McpTransportError("无法读取 MCP 响应") from error
-            if not line:
-                raise McpTransportError("MCP 服务已关闭标准输出")
-            if len(line) > MAX_MESSAGE:
-                raise McpTransportError("MCP 响应超出大小上限")
-            text = line.decode("utf-8", "replace").strip()
-            if not text:
-                continue
-            try:
-                message = json.loads(text)
-            except ValueError:
-                # stdout 只应承载协议消息；非协议行直接丢弃，不当作数据。
-                log.debug("discarded non-protocol MCP stdout line")
-                continue
-            if not isinstance(message, dict):
-                continue
-            if message.get("jsonrpc") != "2.0":
-                continue
-            if "method" in message:
-                if "id" in message:
-                    await self._send({"jsonrpc": "2.0", "id": message["id"],
-                                      "error": {"code": -32601, "message": "method not supported"}})
-                continue
-            reply = message
-            if reply.get("id") != request_id:
-                continue
-            if "error" in reply:
-                error = reply["error"]
-                code = error.get("code") if isinstance(error, dict) else None
-                raise McpToolError(f"MCP 错误 {code}" if type(code) is int else "MCP 工具错误")
-            result = reply.get("result")
-            return result if isinstance(result, dict) else {}
-
-    async def _request(self, method: str, params: dict) -> dict:
-        self._next_id += 1
-        request_id = self._next_id
-        await self._send({
-            "jsonrpc": "2.0", "id": request_id, "method": method, "params": params,
-        })
-        return await self._read_response(request_id)
+    async def _reader_loop(self, process: asyncio.subprocess.Process) -> None:
+        stdout = process.stdout
+        if stdout is None:
+            return
+        try:
+            while True:
+                try:
+                    line = await stdout.readline()
+                except (OSError, ValueError):
+                    self._fail_pending(McpTransportError("无法读取 MCP 响应"))
+                    return
+                if not line:
+                    self._fail_pending(McpTransportError("MCP 服务已关闭标准输出"))
+                    return
+                if len(line) > MAX_MESSAGE:
+                    self._fail_pending(McpTransportError("MCP 响应超出大小上限"))
+                    return
+                text = line.decode("utf-8", "replace").strip()
+                if not text:
+                    continue
+                try:
+                    message = json.loads(text)
+                except ValueError:
+                    # stdout 只应承载协议消息；非协议行直接丢弃，不当作数据。
+                    log.debug("discarded non-protocol MCP stdout line")
+                    continue
+                if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
+                    continue
+                if "method" in message:
+                    if "id" in message:
+                        try:
+                            async with self._io_lock:
+                                if self._process is process:
+                                    await self._send_unlocked({
+                                        "jsonrpc": "2.0", "id": message["id"],
+                                        "error": {"code": -32601, "message": "method not supported"},
+                                    })
+                        except McpTransportError:
+                            pass
+                    continue
+                reply_id = message.get("id")
+                if type(reply_id) is not int:
+                    continue
+                future = self._pending.pop(reply_id, None)
+                if future is None or future.done():
+                    continue
+                if "error" in message:
+                    error = message["error"]
+                    code = error.get("code") if isinstance(error, dict) else None
+                    future.set_exception(
+                        McpToolError(f"MCP 错误 {code}" if type(code) is int else "MCP 工具错误")
+                    )
+                else:
+                    result = message.get("result")
+                    future.set_result(result if isinstance(result, dict) else {})
+        except asyncio.CancelledError:
+            return
 
     # ------------------------------------------------------------ 调用
 
-    async def call_tool(self, name: str, arguments: dict) -> dict:
-        """串行调用一个工具；任何失败都会重建会话，避免复用半死进程。"""
-        async with self._lock:
-            try:
-                await self._start()
-                result = await asyncio.wait_for(
-                    self._request("tools/call", {"name": name, "arguments": arguments}),
-                    timeout=self.timeout,
-                )
-            except (TimeoutError, asyncio.TimeoutError):
-                await self._shutdown()
-                raise McpTimeout("知识库检索超时") from None
-            except McpToolError:
-                await self._shutdown()
-                raise
-            except BaseException:
-                await self._shutdown()
-                raise
-            return self._structured(result)
+    async def call_tool(self, name: str, arguments: dict, *, timeout: float | None = None) -> dict:
+        """调用允许列表内的 MCP 工具；单次超时或工具错误不销毁共享子进程。"""
+        if name not in self.allowed_tools:
+            raise McpToolError("不允许调用该 MCP 工具")
+        effective_timeout = self.timeout if timeout is None else timeout
+        if effective_timeout <= 0:
+            raise McpTimeout("知识库检索超时")
+        started = time.monotonic()
+        request_id: int | None = None
+        process: asyncio.subprocess.Process | None = None
+        try:
+            async with asyncio.timeout(effective_timeout):
+                async with self._io_lock:
+                    remaining = effective_timeout - (time.monotonic() - started)
+                    if remaining <= 0:
+                        raise TimeoutError
+                    await self._start(timeout=remaining)
+                    process = self._process
+                    self._next_id += 1
+                    request_id = self._next_id
+                    future: asyncio.Future[dict] = asyncio.get_running_loop().create_future()
+                    self._pending[request_id] = future
+                    try:
+                        await self._send_unlocked({
+                            "jsonrpc": "2.0", "id": request_id,
+                            "method": "tools/call", "params": {"name": name, "arguments": arguments},
+                        })
+                    except Exception:
+                        self._pending.pop(request_id, None)
+                        await self._shutdown(force=True, expected_process=process)
+                        raise
+                result = await future
+        except TimeoutError:
+            if request_id is not None:
+                self._pending.pop(request_id, None)
+            raise McpTimeout("知识库检索超时") from None
+        except asyncio.CancelledError:
+            if request_id is not None:
+                self._pending.pop(request_id, None)
+            raise
+        except McpTransportError:
+            if process is not None:
+                async with self._io_lock:
+                    await self._shutdown(force=True, expected_process=process)
+            raise
+        return self._structured(result)
 
     @staticmethod
     def _structured(result: dict) -> dict:
@@ -264,10 +365,11 @@ def stdio_client_from_settings(settings) -> StdioMcpClient | None:
         env=dict(settings.rag_mcp_env),
         cwd=settings.rag_mcp_cwd or None,
         timeout=settings.rag_mcp_timeout_seconds,
+        allowed_tools=DEFAULT_ALLOWED_TOOLS,
     )
 
 
 __all__ = [
-    "McpTimeout", "McpToolError", "McpTransportError", "StdioMcpClient",
+    "DEFAULT_ALLOWED_TOOLS", "McpTimeout", "McpToolError", "McpTransportError", "StdioMcpClient",
     "stdio_client_from_settings", "child_environment",
 ]

@@ -198,3 +198,54 @@ def test_seed_reset_invalidates_logins_when_an_account_id_is_reused(ctx, monkeyp
     new = ctx.register(phone=seed["phone"])
     assert new.id == old.id
     assert ctx.data("POST", "/agent/turn", new, json=body)["turn_index"] == 1
+
+
+def test_mysql_replay_cap_evicts_to_tombstone_without_hiding_current_turn(ctx, monkeypatch):
+    actor = ctx.register()
+    store = ctx.app.state.agent_sessions
+    monkeypatch.setattr(store, "max_replays", 2)
+    sid = "replay-cap"
+    b1 = {"session_id": sid, "conditions": {"people": 2}}
+    b2 = {"session_id": sid, "conditions": {"people": 3}}
+    b3 = {"session_id": sid, "conditions": {"people": 4}}
+    t1 = ctx.data("POST", "/agent/turn", actor, json=b1, headers={"Idempotency-Key": "k1"})
+    t2 = ctx.data("POST", "/agent/turn", actor, json=b2, headers={"Idempotency-Key": "k2"})
+    t3 = ctx.data("POST", "/agent/turn", actor, json=b3, headers={"Idempotency-Key": "k3"})
+    assert (t1["turn_index"], t2["turn_index"], t3["turn_index"]) == (1, 2, 3)
+
+    rows = ctx.db.rows(
+        "SELECT revision, result_json FROM tb_agent_turn WHERE user_id=:user ORDER BY revision",
+        {"user": actor.id},
+    )
+    assert rows[0]["result_json"] == ""
+    assert rows[1]["result_json"] and rows[2]["result_json"]
+
+    expired = ctx.request("POST", "/agent/turn", actor, json=b1, headers={"Idempotency-Key": "k1"})
+    assert expired.status_code == 409
+    assert expired.headers["X-LocalLife-Agent-Error"] == "idempotency_expired"
+
+    conflict = ctx.request("POST", "/agent/turn", actor, json=b2, headers={"Idempotency-Key": "k1"})
+    assert conflict.status_code == 409
+    assert conflict.headers["X-LocalLife-Agent-Error"] == "idempotency_conflict"
+
+    assert ctx.data("POST", "/agent/turn", actor, json=b2, headers={"Idempotency-Key": "k2"}) == t2
+    assert ctx.data("POST", "/agent/turn", actor, json=b3, headers={"Idempotency-Key": "k3"}) == t3
+    detail = ctx.data("GET", "/agent/sessions/detail", actor, params={"session_id": sid})
+    assert detail["result"] == t3
+
+
+def test_derived_session_id_retry_replays_in_mysql(ctx):
+    actor = ctx.register()
+    body = {"conditions": {"people": 2, "preference_text": "美食"}}
+    headers = {"Idempotency-Key": "derived-mysql"}
+    first = ctx.data("POST", "/agent/turn", actor, json=body, headers=headers)
+    replayed = ctx.data("POST", "/agent/turn", actor, json=body | {"session_id": first["session_id"]}, headers=headers)
+    assert replayed == first
+    assert ctx.db.one("SELECT COUNT(*) AS n FROM tb_agent_turn")["n"] == 1
+    conflict = ctx.request(
+        "POST", "/agent/turn", actor,
+        json={"session_id": first["session_id"], "conditions": {"people": 5}},
+        headers=headers,
+    )
+    assert conflict.status_code == 409
+    assert conflict.headers["X-LocalLife-Agent-Error"] == "idempotency_conflict"

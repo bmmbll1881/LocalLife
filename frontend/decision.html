@@ -27,12 +27,14 @@
       <ul v-if="savedSessions.length" class="decision-sources">
         <li v-for="session in savedSessions" :key="session.session_id">
           <button type="button" class="btn btn-secondary" :disabled="accountBusy || busy || !!pending" @click="restoreSession(session.session_id)">恢复 {{ session.preference_text || '会话' }} · {{ session.turn_count }} 轮 · {{ dateTime(session.updated_at) }}</button>
+          <button type="button" class="btn btn-secondary" :disabled="accountBusy || busy || !!pending" @click="removeSession(session.session_id)">删除会话</button>
         </li>
       </ul>
-      <button v-if="sessionsOffset !== null" type="button" class="btn btn-secondary" :disabled="accountBusy || busy" @click="loadSessions(true)">更多会话</button>
+      <button v-if="sessionsCursor !== null" type="button" class="btn btn-secondary" :disabled="accountBusy || busy" @click="loadSessions(true)">更多会话</button>
       <h2>长期记忆</h2>
       <p>在本轮勾选长期记忆后，已保存的偏好与相关决策摘要可补全空白条件。当前填写的条件优先。</p>
       <button type="button" class="btn btn-secondary" :disabled="accountBusy || busy" @click="loadMemories()">查看保存的记忆</button>
+      <button type="button" class="btn btn-secondary" :disabled="accountBusy || busy" @click="clearEpisodes()">清空决策摘要</button>
       <form class="decision-form" @submit.prevent="saveProfile">
         <fieldset :disabled="accountBusy || busy">
           <legend>保存我明确填写的偏好</legend>
@@ -70,7 +72,7 @@
             <label class="decision-check"><input v-model="form.confirmed" type="checkbox"> 按符合优惠规则的情景估算</label>
             <label class="decision-check"><input v-model="useModelPlanner" type="checkbox"> 启用模型规划（实验）</label>
           </details>
-          <p v-if="result" class="muted">留空会沿用已有条件。如需清空条件，请开始新会话。</p>
+          <p v-if="result" class="muted">清空预算、位置、半径或消费额后提交即可取消对应条件；如需重新开始，请开始新会话。</p>
           <button class="btn btn-primary" type="submit">{{ result ? '提交调整' : '查看建议' }}</button>
         </fieldset>
         <p v-if="busy" role="status">正在处理本轮条件…</p>
@@ -90,6 +92,9 @@
           </ul>
           <p v-if="decision.question" class="notice" role="status">{{ decision.question }}</p>
           <p v-else-if="decision.status === 'failed'">本轮未取得完整结果，可以重新提交条件。</p>
+          <p v-else-if="!decision.suggestions.length && decision.errors.length">本轮未能给出可用建议，请查看下方问题。</p>
+          <p v-else-if="decision.errors.length">本轮有处理异常，请查看下方问题和限制。</p>
+          <p v-else-if="!decision.suggestions.length && allCandidatesOverBudget">找到的候选商铺登记人均价均超过预算，可以调整预算后再试。</p>
           <p v-else-if="!decision.suggestions.length">本轮没有可推荐的商铺，可以调整条件再试。</p>
           <article v-for="shop in decision.suggestions" :key="shop.shop_id" class="decision-shop">
             <h3><a :href="'/shop-detail.html?id=' + shop.shop_id">{{ shop.name }}</a></h3>

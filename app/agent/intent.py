@@ -2,12 +2,11 @@
 
 import json
 import re
-import unicodedata
 
 from pydantic import Field, ValidationError
 
 from app.agent.llm import ModelOutputError, complete_json
-from app.agent.schemas import AgentModel, DecisionRequest
+from app.agent.schemas import AgentModel, DecisionRequest, normalize_grounding as _normalize
 
 
 class ExtractedRequest(AgentModel):
@@ -58,17 +57,25 @@ _PATTERNS = {
         rf"^(?:半径|附近|周围|距离)?({_NUM})(公里|千米|km|米|m)$"
     ),
 }
-_BANNED = (
-    "不", "别", "超过", "不到", "以内", "到", "至", "以上", "以下",
-    "大于", "小于", "~", "-", "左右", "上下", "大概", "约",
-    "至少", "最多", "多于", "少于", "多", "余",
+_RANGE_DELIMITER = r"(?:到|至|~|～|[-–—])"
+_NUMERIC_CHAR = r"[\d零〇一二两三四五六七八九十百千万亿]"
+_NUMBER_MODIFIER_BEFORE = re.compile(
+    rf"(?:不|不要|不是|别|超过|不到|不超过|大于|小于|大概|大约|约|至少|最多|多于|少于"
+    rf"|{_NUM}(?:个人|人|个|位|名|元|块|公里|千米|km|米|m)?{_RANGE_DELIMITER})$"
+)
+_NUMBER_MODIFIER_AFTER = re.compile(
+    rf"^(?:元|块)?(?:以内|以上|以下|左右|上下(?!班)|多|余(?!下|额)"
+    rf"|{_RANGE_DELIMITER}(?:人均|每人|人数|半径)?(?:约)?{_NUM})"
+)
+_SHOP_EXCLUSION = re.compile(
+    r"(?:不想|不愿意?|不|别)(?:再)?(?:吃|去|选|找|看|推荐)|不要|拒绝|排除|避开"
 )
 _CLAUSE_SPLIT = re.compile(r"[，。；、,.;!?！？\n]")
 _EXPLICIT_LOOKUP = re.compile(
     rf"\s*(?:(?:我们)?\s*{_NUM}\s*(?:个人|人|位)\s*)?(?:想找|想看看|想去|请按店名查找)"
     r"\s*(?P<keyword>[^\W_]{2,20})\s*",
 )
-_AMBIGUOUS_LOOKUP = re.compile(r"随便|任意|什么|哪里|有哪些|一家|一点|附近|不|或者|还是|和|与|或")
+_AMBIGUOUS_LOOKUP = re.compile(r"随便|任意|什么|哪里|有哪些|一家|一点|附近|不|或者|还是|和|与|或|的(?:店|商铺|地方)$")
 _CN_DIGITS = {
     "零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
     "五": 5, "六": 6, "七": 7, "八": 8, "九": 9,
@@ -78,8 +85,16 @@ _CN_LARGE = {"万": 10000, "亿": 100000000}
 _LABELS = {"people": "人数", "budget": "预算", "radius": "半径"}
 
 
-def _normalize(value: str) -> str:
-    return "".join(unicodedata.normalize("NFKC", value).lower().split())
+def excludes_search_keyword(text: str, keyword: str | None) -> bool:
+    normalized = _normalize(text)
+    if not keyword:
+        return _SHOP_EXCLUSION.search(normalized) is not None
+    # 模型可能只引用了店名。检查含该词的原文子句，保留其他子句的独立正向需求。
+    key = _normalize(keyword)
+    return any(
+        key in clause and _SHOP_EXCLUSION.search(clause)
+        for clause in _CLAUSE_SPLIT.split(normalized)
+    )
 
 
 def _parse_chinese_standard(raw: str) -> int:
@@ -133,12 +148,6 @@ def _parse_numbers(raw: str) -> set[float]:
     return _parse_chinese(raw)
 
 
-def _clause_at(text: str, snippet: str, index: int) -> str:
-    left = _CLAUSE_SPLIT.split(text[:index])[-1]
-    right = _CLAUSE_SPLIT.split(text[index + len(snippet):])[0]
-    return left + snippet + right
-
-
 def _explicit_search_keyword(text: str, preference: str) -> str:
     """Recover an omitted keyword only in a single explicit lookup clause."""
     matches = [match for clause in _CLAUSE_SPLIT.split(text)
@@ -146,7 +155,7 @@ def _explicit_search_keyword(text: str, preference: str) -> str:
     if len(matches) != 1:
         return ""
     keyword = matches[0]["keyword"]
-    if keyword not in preference or _AMBIGUOUS_LOOKUP.search(keyword):
+    if _normalize(keyword) not in _normalize(preference) or _AMBIGUOUS_LOOKUP.search(keyword):
         return ""
     return keyword
 
@@ -164,8 +173,16 @@ def _validate_grounding(field: str, value: int | None, fragment: str | None, tex
     match = _PATTERNS[field].fullmatch(snippet)
     if not match:
         raise IntentError(error)
-    clause = _clause_at(normalized, snippet, normalized.find(snippet))
-    if any(word in clause for word in _BANNED):
+    # 检查数值两侧相连的限定词，避免把同一句中的其他条件当成修饰语。
+    index = normalized.find(snippet)
+    before, after = normalized[:index], normalized[index + len(snippet):]
+    more_is_verb = re.match(r"^(?:元|块)多(?:吃|喝|看看)", after) or (
+        snippet.endswith(("元", "块")) and re.match(r"^多(?:吃|喝|看看)", after)
+    )
+    if (_NUMBER_MODIFIER_BEFORE.search(before)
+            or (_NUMBER_MODIFIER_AFTER.match(after) and not more_is_verb)
+            or (re.match(_NUMERIC_CHAR, snippet) and re.search(rf"{_NUMERIC_CHAR}\.?$", before))
+            or (re.search(rf"{_NUMERIC_CHAR}$", snippet) and re.match(rf"\.?{_NUMERIC_CHAR}", after))):
         raise IntentError(error)
     raw = next(group for group in match.groups() if group and re.fullmatch(_NUM, group))
     candidates = _parse_numbers(raw)
@@ -197,11 +214,11 @@ async def extract_request(text, *, model, location=None) -> DecisionRequest:
     except Exception as error:
         raise IntentError("模型调用失败。") from error
 
-    if extracted.preference_text is not None and extracted.preference_text not in text:
+    if extracted.preference_text is not None and _normalize(extracted.preference_text) not in _normalize(text):
         raise IntentError("偏好必须引用用户原文。")
     if extracted.search_keyword is not None and (
-        not extracted.search_keyword.strip()
-        or extracted.search_keyword not in (extracted.preference_text or "")
+        not _normalize(extracted.search_keyword)
+        or _normalize(extracted.search_keyword) not in _normalize(extracted.preference_text or "")
     ):
         raise IntentError("检索词必须来自用户偏好原话。")
     _validate_grounding("people", extracted.people, extracted.people_text, text)
@@ -211,6 +228,8 @@ async def extract_request(text, *, model, location=None) -> DecisionRequest:
     keyword = extracted.search_keyword
     if keyword is None and extracted.preference_text is not None:
         keyword = _explicit_search_keyword(text, extracted.preference_text)
+    if extracted.preference_text is not None and excludes_search_keyword(text, keyword):
+        keyword = ""
     try:
         return DecisionRequest(
             people=extracted.people,

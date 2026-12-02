@@ -51,7 +51,7 @@ class VoucherQueries:
                            'url': f"/shop-detail.html?id={row['shop_id']}", 'updated_at': row.get('update_time')},
                    limitations=['优惠规则未作商户核验；资料展示不代表可购买、已持有或保证可用。'])
         if validity == 'unknown':
-            row['limitations'].append('未记录完整有效期，不能确认当前是否有效。')
+            row['limitations'].append('优惠有效期未知，尚未确认当前可用。')
         if not row.get('rules'):
             row['limitations'].append('缺少使用规则。')
         return row

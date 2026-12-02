@@ -1,4 +1,5 @@
 ﻿import asyncio
+from datetime import datetime, timedelta, timezone
 import json
 import unittest
 from unittest.mock import patch
@@ -8,10 +9,12 @@ from pydantic import ValidationError
 
 from app.agent.intent import IntentError
 from app.agent.llm import ModelNotConfigured
+from app.agent.memory import MemoryItem, MemoryProfile, MemorySource
 from app.agent.run_context import RunBudget, RunLimitExceeded
 from app.agent.schemas import DecisionRequest
 from app.agent.session import (
     InMemorySessionStore,
+    SessionConflict,
     SessionLimitExceeded,
     TurnRequest,
     merge_conditions,
@@ -423,9 +426,10 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         ])
         store = self.make_store()
         first = await run_turn(
-            store, client, self.request(text="3 个人，休闲"),
+            store, client, self.request(text="3 个人，休闲，附近2公里", location=(120.0, 30.0)),
             model=self.model({"people": 3, "people_text": "3个人",
-                              "preference_text": "休闲", "search_keyword": "休闲"}),
+                              "preference_text": "休闲", "search_keyword": "休闲",
+                              "radius_m": 2000, "radius_text": "附近2公里"}),
         )
         self.assertEqual(first.decision["status"], "needs_input")
         self.assertIn("候选有", first.decision["question"])
@@ -436,6 +440,19 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(second.decision["status"], "completed")
         self.assertEqual(second.decision["matched_type"]["type_id"], 2)
+
+    async def test_changed_text_preference_without_keyword_asks_without_searching(self):
+        store, client = self.make_store(), self.make_client()
+        await run_turn(store, client, self.request(
+            conditions=DecisionRequest(people=3, preference_text="火锅", search_keyword="火锅"),
+        ))
+        second = await run_turn(
+            store, client, self.request(text="想吃点清淡的日料"),
+            model=self.model({"preference_text": "想吃点清淡的日料"}),
+        )
+        self.assertEqual(second.conditions.search_keyword, "")
+        self.assertEqual(second.decision["status"], "needs_input")
+        self.assertEqual(client.searches, ["火锅"])
 
     async def test_slow_model_timeout_does_not_commit(self):
         class SlowModel(FakeListChatModel):
@@ -491,4 +508,313 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             self.make_store(max_turns=0)
         with self.assertRaises(ValueError):
+            self.make_store(max_replays=0)
+        with self.assertRaises(ValueError):
             self.make_store(ttl_seconds=0)
+
+    async def test_clear_fields_clears_conditions_bill_and_confirmation(self):
+        store, client = self.make_store(), self.make_client()
+        first = await run_turn(
+            store, client,
+            self.request(
+                conditions=DecisionRequest(
+                    people=2, preference_text="火锅", budget_per_person_fen=10000,
+                    longitude=120.0, latitude=30.0, radius_m=2000,
+                ),
+                bill_amount_fen=12000, conditions_confirmed=True,
+            ),
+        )
+        self.assertTrue(first.conditions_confirmed)
+        second = await run_turn(
+            store, client,
+            self.request(clear_fields=["budget_per_person_fen", "radius_m", "location", "bill_amount_fen"]),
+        )
+        self.assertEqual(second.turn_index, 2)
+        self.assertEqual(second.conditions.people, 2)
+        self.assertEqual(second.conditions.preference_text, "火锅")
+        self.assertIsNone(second.conditions.budget_per_person_fen)
+        self.assertIsNone(second.conditions.radius_m)
+        self.assertIsNone(second.conditions.longitude)
+        self.assertIsNone(second.conditions.latitude)
+        self.assertIsNone(second.bill_amount_fen)
+        self.assertFalse(second.conditions_confirmed)
+        self.assertEqual(client.searches, ["火锅"])
+
+        with self.assertRaises(ValidationError):
+            TurnRequest(user_id=1, clear_fields=["radius_m", "radius_m"])
+        with self.assertRaises(ValidationError):
+            TurnRequest(
+                user_id=1,
+                conditions=DecisionRequest(budget_per_person_fen=5000),
+                clear_fields=["budget_per_person_fen"],
+            )
+        with self.assertRaises(ValidationError):
+            TurnRequest(
+                user_id=1,
+                conditions=DecisionRequest(radius_m=500),
+                clear_fields=["radius_m"],
+            )
+        with self.assertRaises(ValidationError):
+            TurnRequest(user_id=1, text="火锅", location=(120.0, 30.0), clear_fields=["location"])
+        with self.assertRaises(ValidationError):
+            TurnRequest(user_id=1, bill_amount_fen=100, clear_fields=["bill_amount_fen"])
+
+    async def test_resending_unchanged_preference_preserves_search_keyword(self):
+        client = self.make_client(categories=[
+            {"type_id": 1, "name": "日料"}, {"type_id": 2, "name": "烧烤"},
+        ])
+        store = self.make_store()
+        first = await run_turn(
+            store, client,
+            self.request(conditions=DecisionRequest(
+                people=2, preference_text="想吃日料", search_keyword="日料",
+            )),
+        )
+        self.assertEqual(first.decision["status"], "completed")
+        second = await run_turn(
+            store, client,
+            self.request(conditions=DecisionRequest(people=3, preference_text="想吃日料")),
+        )
+        self.assertEqual(second.decision["status"], "completed")
+        self.assertEqual(second.conditions.search_keyword, "日料")
+        self.assertEqual(client.searches, ["日料", "日料"])
+
+        third = await run_turn(
+            store, client,
+            self.request(conditions=DecisionRequest(preference_text="想吃日料", search_keyword="想吃")),
+        )
+        self.assertEqual(third.conditions.search_keyword, "想吃")
+
+        fourth = await run_turn(
+            store, client,
+            self.request(conditions=DecisionRequest(preference_text="烧烤")),
+        )
+        self.assertIsNone(fourth.conditions.search_keyword)
+        self.assertEqual(client.searches[-1], "烧烤")
+
+    async def test_reset_preserves_session_identity_and_bypasses_max_turns(self):
+        store, client = self.make_store(max_turns=1), self.make_client()
+        first = await run_turn(
+            store, client,
+            self.request(conditions=DecisionRequest(people=2, preference_text="火锅")),
+        )
+        initial_state = await self.state(store)
+        second = await run_turn(
+            store, client,
+            self.request(reset=True, conditions=DecisionRequest(people=4, preference_text="火锅")),
+        )
+        reset_state = await self.state(store)
+        self.assertEqual(first.session_id, second.session_id)
+        self.assertEqual(reset_state.created_at, initial_state.created_at)
+        self.assertEqual(second.turn_index, 1)
+        self.assertEqual(len(reset_state.turns), 1)
+
+    async def test_needs_input_and_failed_turns_count_toward_max_turns(self):
+        store1, client1 = self.make_store(max_turns=1), self.make_client()
+        first_ask = await run_turn(
+            store1, client1,
+            self.request(conditions=DecisionRequest(people=2)),
+        )
+        self.assertEqual(first_ask.decision["status"], "needs_input")
+        with self.assertRaises(SessionLimitExceeded) as raised1:
+            await run_turn(store1, client1, self.request(conditions=DecisionRequest(preference_text="火锅")))
+        self.assertEqual(raised1.exception.code, "max_turns_exceeded")
+
+        store2, client2 = self.make_store(max_turns=1), self.make_client()
+        first_fail = await run_turn(
+            store2, client2,
+            self.request(conditions=DecisionRequest(people=2, preference_text="火锅")),
+            budget=RunBudget(max_tool_calls=1),
+        )
+        self.assertEqual(first_fail.decision["status"], "failed")
+        with self.assertRaises(SessionLimitExceeded) as raised2:
+            await run_turn(store2, client2, self.request(bill_amount_fen=0))
+        self.assertEqual(raised2.exception.code, "max_turns_exceeded")
+
+    async def test_idempotency_replay_cap_evicts_to_tombstone_and_key_scopes(self):
+        store, client = self.make_store(max_replays=2), self.make_client()
+        req1 = self.request(conditions=DecisionRequest(people=2, preference_text="火锅"))
+        req2 = self.request(conditions=DecisionRequest(people=3))
+        req3 = self.request(conditions=DecisionRequest(people=4))
+        res1 = await run_turn(store, client, req1, idempotency_key="k1")
+        res2 = await run_turn(store, client, req2, idempotency_key="k2")
+        res3 = await run_turn(store, client, req3, idempotency_key="k3")
+
+        with self.assertRaises(SessionConflict) as expired:
+            await run_turn(store, client, req1, idempotency_key="k1")
+        self.assertEqual(expired.exception.code, "idempotency_expired")
+        with self.assertRaises(SessionConflict) as conflict:
+            await run_turn(store, client, req2, idempotency_key="k1")
+        self.assertEqual(conflict.exception.code, "idempotency_conflict")
+        self.assertEqual(await run_turn(store, client, req2, idempotency_key="k2"), res2)
+        self.assertEqual(await run_turn(store, client, req3, idempotency_key="k3"), res3)
+        self.assertEqual(res1.turn_index, 1)
+
+        # 幂等键按 (user_id, session_id) 隔离。
+        other_session = await run_turn(
+            store, client,
+            TurnRequest(user_id=1, session_id="other", conditions=DecisionRequest(people=2, preference_text="火锅")),
+            idempotency_key="k2",
+        )
+        self.assertEqual(other_session.turn_index, 1)
+
+    async def test_derived_session_id_retry_replays_original_request(self):
+        store, client = self.make_store(), self.make_client()
+        first_req = TurnRequest(
+            user_id=1, conditions=DecisionRequest(people=2, preference_text="火锅"),
+        )
+        first = await run_turn(store, client, first_req, idempotency_key="k-derived")
+        self.assertEqual(len(client.searches), 1)
+        retry_req = TurnRequest(
+            user_id=1, session_id=first.session_id,
+            conditions=DecisionRequest(people=2, preference_text="火锅"),
+        )
+        replayed = await run_turn(store, client, retry_req, idempotency_key="k-derived")
+        self.assertEqual(replayed, first)
+        self.assertEqual(len(client.searches), 1)
+        with self.assertRaises(SessionConflict) as raised:
+            await run_turn(
+                store, client,
+                TurnRequest(
+                    user_id=1, session_id=first.session_id,
+                    conditions=DecisionRequest(people=5, preference_text="火锅"),
+                ),
+                idempotency_key="k-derived",
+            )
+        self.assertEqual(raised.exception.code, "idempotency_conflict")
+
+    async def test_committed_failed_turn_writes_idempotency_receipt(self):
+        store, client = self.make_store(), self.make_client()
+        req = self.request(conditions=DecisionRequest(people=2, preference_text="火锅"))
+        calls = 0
+        from app.agent import session as session_module
+
+        original = session_module.run_decision
+
+        async def fail_decision(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            return {
+                "status": "failed", "missing": [], "question": None,
+                "matched_type": None, "candidates": [], "evidence": [],
+                "vouchers": [], "expenses": [], "suggestions": [],
+                "limitations": [], "errors": [{"code": "tool_error", "scope": "test", "message": "failed"}],
+                "steps": [], "tool_calls": 1,
+            }
+
+        with patch("app.agent.session.run_decision", side_effect=fail_decision):
+            first = await run_turn(store, client, req, idempotency_key="failed-key")
+            second = await run_turn(store, client, req, idempotency_key="failed-key")
+        self.assertEqual(first.decision["status"], "failed")
+        self.assertEqual(second, first)
+        self.assertEqual(calls, 1)
+        self.assertIsNotNone(original)
+
+    async def test_completed_decision_past_budget_grace_window_is_not_discarded(self):
+        store, client = self.make_store(), self.make_client()
+        from app.agent import session as session_module
+
+        original = session_module.run_decision
+
+        async def slow_complete(client_arg, conditions_arg, **kwargs):
+            completed = await original(
+                client_arg, conditions_arg, **(kwargs | {"budget": RunBudget(max_seconds=5.0)})
+            )
+            await asyncio.sleep(0.08)
+            return completed
+
+        with patch("app.agent.session.run_decision", side_effect=slow_complete):
+            result = await run_turn(
+                store, client,
+                self.request(conditions=DecisionRequest(people=2, preference_text="火锅")),
+                budget=RunBudget(max_seconds=0.05),
+            )
+        self.assertEqual(result.decision["status"], "completed")
+        self.assertEqual(len((await self.state(store)).turns), 1)
+
+    async def test_memory_read_failure_degrades_while_budget_timeout_fails(self):
+        class MemoryStore(InMemorySessionStore):
+            def __init__(self, reader):
+                super().__init__()
+                self._reader = reader
+                self.episodes = []
+
+            def acquire(self, user_id, session_id, *, auth_epoch=None):
+                parent = super().acquire(user_id, session_id, auth_epoch=auth_epoch)
+                outer = self
+
+                class Wrapper:
+                    async def __aenter__(self):
+                        session = await parent.__aenter__()
+                        session.memory_context = outer._reader
+                        orig_commit = session.commit
+
+                        async def record_commit(state, result, key, *, reset, episode=None):
+                            outer.episodes.append(episode)
+                            return await orig_commit(state, result, key, reset=reset, episode=episode)
+
+                        session.commit = record_commit
+                        return session
+
+                    async def __aexit__(self, *args):
+                        return await parent.__aexit__(*args)
+
+                return Wrapper()
+
+        async def broken_reader():
+            raise RuntimeError("db hiccup")
+
+        store1, client1 = MemoryStore(broken_reader), self.make_client()
+        degraded = await run_turn(
+            store1, client1,
+            self.request(conditions=DecisionRequest(people=2, preference_text="火锅"), memory_enabled=True),
+        )
+        self.assertEqual(degraded.decision["status"], "completed")
+        self.assertIn("长期记忆读取失败，本轮未应用长期记忆。", degraded.decision["limitations"])
+        self.assertEqual(degraded.memory, [])
+        self.assertEqual(store1.episodes, [None])
+
+        async def slow_reader():
+            await asyncio.sleep(0.15)
+            return None, []
+
+        store2, client2 = MemoryStore(slow_reader), self.make_client()
+        with self.assertRaises(RunLimitExceeded) as timed_out:
+            await run_turn(
+                store2, client2,
+                self.request(conditions=DecisionRequest(people=2, preference_text="火锅"), memory_enabled=True),
+                budget=RunBudget(max_seconds=0.05),
+            )
+        self.assertEqual(timed_out.exception.code, "timeout")
+        self.assertEqual(client2.searches, [])
+
+        now = datetime.now(timezone.utc)
+        profile = MemoryItem(
+            id=1, profile=MemoryProfile(budget_per_person_fen=8000, radius_m=900),
+            source=MemorySource(kind="user_profile"),
+            updated_at=now, expires_at=now + timedelta(days=10),
+        )
+
+        async def profile_reader():
+            return profile, []
+
+        store3, client3 = MemoryStore(profile_reader), self.make_client()
+        first = await run_turn(
+            store3, client3,
+            self.request(conditions=DecisionRequest(people=2, preference_text="火锅"), memory_enabled=True),
+        )
+        self.assertEqual(first.conditions.budget_per_person_fen, 8000)
+        self.assertEqual(first.conditions.radius_m, 900)
+        self.assertEqual(store3.episodes, [None])
+        # 显式清空预算时，本轮不再由记忆回填。
+        cleared = await run_turn(
+            store3, client3,
+            self.request(clear_fields=["budget_per_person_fen"], memory_enabled=True),
+        )
+        self.assertIsNone(cleared.conditions.budget_per_person_fen)
+        self.assertEqual(cleared.conditions.radius_m, 900)
+        # 下一轮省略 memory_enabled 时静默关闭记忆，条件回到显式值。
+        without_memory = await run_turn(store3, client3, self.request(conditions=DecisionRequest(people=3)))
+        self.assertEqual(without_memory.memory, [])
+        self.assertIsNone(without_memory.conditions.budget_per_person_fen)
+        self.assertIsNone(without_memory.conditions.radius_m)

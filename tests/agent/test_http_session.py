@@ -8,6 +8,7 @@ from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from app import main
 from app.agent import session
 from app.agent.intent import IntentError
+from app.agent.run_context import AgentContext, RunLimitExceeded
 
 
 PATH = "/api/agent/turn"
@@ -198,6 +199,32 @@ def test_entry_failure_does_not_commit_a_turn(client, monkeypatch, caplog, failu
     assert second["conditions"] == first["conditions"]
 
 
+@pytest.mark.parametrize("orchestration", ["pipeline", "supervisor", "model_planner"])
+def test_graph_timeout_returns_504_without_committing(client, monkeypatch, orchestration):
+    first = data(client.post(PATH, headers=ALICE, json={"conditions": {"people": 2}}))
+    original_call = AgentContext.call_tool
+
+    async def expire_budget(*args, **kwargs):
+        raise RunLimitExceeded("timeout", "决策运行时间已达上限。")
+
+    monkeypatch.setattr(main.app.state, "agent_model", object())
+    monkeypatch.setattr(AgentContext, "call_tool", expire_budget)
+    headers = ALICE | {"Idempotency-Key": "budget-test"}
+    response = client.post(PATH, headers=headers, json={
+        "session_id": first["session_id"], "conditions": {"preference_text": "火锅"},
+        "orchestration": orchestration,
+    })
+    assert_error(response, 504)
+    assert response.headers["X-LocalLife-Agent-Error"] == "timeout"
+
+    monkeypatch.setattr(AgentContext, "call_tool", original_call)
+    second = data(client.post(PATH, headers=headers, json={
+        "session_id": first["session_id"], "bill_amount_fen": 0,
+    }))
+    assert second["turn_index"] == 2
+    assert second["conditions"] == first["conditions"]
+
+
 @pytest.mark.parametrize("upstream_status", [401, 403])
 def test_tool_auth_failure_is_a_failed_turn(client, monkeypatch, upstream_status):
     send = httpx2.ASGITransport.handle_async_request
@@ -209,9 +236,11 @@ def test_tool_auth_failure_is_a_failed_turn(client, monkeypatch, upstream_status
         return await send(self, request)
 
     monkeypatch.setattr(httpx2.ASGITransport, "handle_async_request", reject_categories)
-    first = data(client.post(PATH, headers=ALICE, json={
+    response = client.post(PATH, headers=ALICE, json={
         "conditions": {"people": 2, "preference_text": "火锅"},
-    }))
+    })
+    assert response.headers["X-LocalLife-Agent-Error"] == "auth_error"
+    first = data(response)
     assert first["decision"]["status"] == "failed"
     assert first["decision"]["errors"][0]["code"] == "auth_error"
     assert first["decision"]["suggestions"] == []
@@ -353,3 +382,52 @@ def test_internal_business_exception_keeps_query_out_of_logs(client, svc, monkey
     assert "Agent 内部业务请求失败" in caplog.text
     assert secret not in caplog.text
     assert "Traceback" not in caplog.text
+
+
+def test_http_clear_fields_and_validation(client):
+    first = data(client.post(PATH, headers=ALICE, json={
+        "conditions": {"people": 2, "preference_text": "火锅", "budget_per_person_fen": 10000},
+        "bill_amount_fen": 12000, "conditions_confirmed": True,
+    }))
+    assert first["conditions_confirmed"] is True
+    cleared = data(client.post(PATH, headers=ALICE, json={
+        "session_id": first["session_id"],
+        "clear_fields": ["budget_per_person_fen", "bill_amount_fen"],
+    }))
+    assert cleared["conditions"]["budget_per_person_fen"] is None
+    assert cleared["bill_amount_fen"] is None
+    assert cleared["conditions_confirmed"] is False
+
+    assert_error(client.post(PATH, headers=ALICE, json={
+        "session_id": first["session_id"],
+        "clear_fields": ["radius_m", "radius_m"],
+    }), 422)
+    assert_error(client.post(PATH, headers=ALICE, json={
+        "session_id": first["session_id"],
+        "conditions": {"budget_per_person_fen": 5000},
+        "clear_fields": ["budget_per_person_fen"],
+    }), 422)
+
+
+def test_http_derived_session_id_retry_replays(client, svc):
+    body = {"conditions": {"people": 2, "preference_text": "火锅"}}
+    headers = ALICE | {"Idempotency-Key": "derived-http"}
+    first = data(client.post(PATH, headers=headers, json=body))
+    svc.redis.lookups.clear()
+    replayed = data(client.post(PATH, headers=headers, json=body | {"session_id": first["session_id"]}))
+    assert replayed == first
+    assert svc.redis.lookups == ["login:token:token-a"]
+
+
+def test_http_expired_replay_returns_409_with_error_header(client, svc, monkeypatch, caplog):
+    monkeypatch.setattr(svc.agent_sessions, "max_replays", 1)
+    first_body = {"session_id": "s-cap", "conditions": {"people": 2}}
+    second_body = {"session_id": "s-cap", "conditions": {"people": 3}}
+    data(client.post(PATH, headers=ALICE | {"Idempotency-Key": "k1"}, json=first_body))
+    data(client.post(PATH, headers=ALICE | {"Idempotency-Key": "k2"}, json=second_body))
+    with caplog.at_level("INFO", logger="locallife.agent.turn"):
+        response = client.post(PATH, headers=ALICE | {"Idempotency-Key": "k1"}, json=first_body)
+    assert_error(response, 409)
+    assert response.headers["X-LocalLife-Agent-Error"] == "idempotency_expired"
+    entry = json.loads(next(r.getMessage() for r in caplog.records if r.name == "locallife.agent.turn"))
+    assert entry["error_codes"] == ["idempotency_expired"]

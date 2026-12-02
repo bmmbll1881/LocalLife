@@ -199,7 +199,7 @@ def _voucher(raw, *, shop_id):
         "优惠 limitations",
     )
     if validity == "unknown":
-        limitations.append("有效期未知，不能计入可用优惠。")
+        limitations.append("优惠有效期未知，尚未确认当前可用。")
     elif validity in {"expired", "upcoming", "unlisted"}:
         limitations.append("该优惠当前不可计入可用优惠。")
 
@@ -244,7 +244,10 @@ def parse_vouchers_response(payload, *, shop_id):
     rows = _data(payload, list)
     items = [_voucher(row, shop_id=shop_id) for row in rows]
     _unique(items, "voucher_id")
+    return voucher_page(shop_id, items)
 
+
+def voucher_page(shop_id, items):
     limitations = list(VOUCHER_LIMITATIONS)
     for item in items:
         limitations.extend(item["limitations"])
@@ -254,6 +257,15 @@ def parse_vouchers_response(payload, *, shop_id):
         "items": items,
         "limitations": list(dict.fromkeys(limitations)),
     }
+
+
+EXPENSE_BILL_LIMITATION = "原始消费额由用户给定，不是从预算上限推断的实际价格。"
+EXPENSE_CONFIRMATION_LIMITATION = "conditions_confirmed 只表示用户接受假设，不表示资格核验。"
+EXPENSE_UNKNOWN_VALIDITY_LIMITATION = "有效期未知，金额仅为满足用户假设时的情景，不代表当前可用。"
+
+
+def single_voucher_total(bill: int, voucher: dict) -> int:
+    return max(bill - voucher["actual_value"], 0) + voucher["pay_value"]
 
 
 def parse_expense_response(
@@ -288,9 +300,7 @@ def parse_expense_response(
 
     source_assessment = row.get("assessment")
     voucher = None
-    limitations = [
-        "原始消费额由用户给定，不是从预算上限推断的实际价格。",
-    ]
+    limitations = [EXPENSE_BILL_LIMITATION]
 
     if request.voucher_id is None:
         if row.get("voucher") is not None:
@@ -315,10 +325,7 @@ def parse_expense_response(
             expected_amount = None
         else:
             expected_assessment = "conditional_scenario"
-            expected_amount = (
-                max(bill - voucher["actual_value"], 0)
-                + voucher["pay_value"]
-            )
+            expected_amount = single_voucher_total(bill, voucher)
 
         if row.get("eligibility", "unverified") != "unverified":
             raise ValueError("费用响应不得宣称资格已核验")
@@ -346,14 +353,10 @@ def parse_expense_response(
         voucher is not None and voucher["validity"] == "unknown"
     )
     if validity_unknown:
-        limitations.append(
-            "有效期未知，金额仅为满足用户假设时的情景，不代表当前可用。"
-        )
+        limitations.append(EXPENSE_UNKNOWN_VALIDITY_LIMITATION)
 
     if voucher is not None:
-        limitations.append(
-            "conditions_confirmed 只表示用户接受假设，不表示资格核验。"
-        )
+        limitations.append(EXPENSE_CONFIRMATION_LIMITATION)
 
     return {
         "shop_id": request.shop_id,

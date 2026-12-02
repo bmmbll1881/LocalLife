@@ -124,7 +124,7 @@ async function plannerUnavailable(page, reportPath, pageErrors) {
       duration_ms: Math.round(performance.now() - retryStarted), recovered: false,
     };
     report.rounds.push(retryRow);
-    assert.equal(retryRow.orchestration, "supervisor");
+    assert.equal(retryRow.orchestration, "pipeline");
     assert.equal(retryRow.http, 200);
     await page.getByRole("heading", { name: "第 1 轮建议" }).waitFor();
     await page.getByRole("link", { name: "美食小馆" }).waitFor();
@@ -182,9 +182,23 @@ async function memoryAndRestore(browser, page, reportPath) {
     await restored.getByText("请告诉我你的想找的商铺类型或名称。", { exact: true }).waitFor();
     assert.equal(await restored.getByText("来源：长期偏好", { exact: false }).count(), 0);
     checks.push("delete_and_continue_without_recalling_profile");
+
+    await restored.getByLabel("想找的店铺类型").fill("美食");
+    await restored.getByRole("button", { name: "提交调整" }).click();
+    await restored.getByRole("heading", { name: "第 3 轮建议" }).waitFor();
+    await restored.getByRole("button", { name: "查看保存的记忆" }).click();
+    await restored.getByRole("button", { name: "删除这条决策摘要", exact: true }).waitFor();
+    await restored.getByRole("button", { name: "清空决策摘要" }).click();
+    await restored.getByText("已清空保存的决策摘要。", { exact: true }).waitFor();
+    await restored.getByRole("button", { name: "查找会话" }).click();
+    await restored.getByRole("button", { name: "删除会话", exact: true }).click();
+    await restored.getByText("已删除这条会话。", { exact: true }).waitFor();
+    await restored.getByRole("heading", { name: "商铺建议", exact: true }).waitFor();
+    assert.equal(await restored.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    checks.push("clear_episodes_and_delete_session");
   } finally {
     if (secondDevice) await secondDevice.close();
-    fs.writeFileSync(reportPath, JSON.stringify({ checks, passed: checks.length === 4 }, null, 2) + "\n");
+    fs.writeFileSync(reportPath, JSON.stringify({ checks, passed: checks.length === 5 }, null, 2) + "\n");
   }
 }
 
@@ -235,10 +249,53 @@ async function main() {
         await route.fulfill({ status: 409, json: { success: false, errorMsg: "该会话已有正在执行的轮次。" } });
       } else if (inject === "limit") {
         await route.fulfill({ status: 409, headers: { "X-LocalLife-Agent-Error": "max_turns_exceeded" }, json: { success: false, errorMsg: "会话轮次已达上限。" } });
-      } else if (inject === "timeout") {
+      } else if (inject === "budget-timeout") {
+        await route.fulfill({
+          status: 504, headers: { "X-LocalLife-Agent-Error": "timeout" },
+          json: { success: false, errorMsg: "决策运行时间已达上限。" },
+        });
+      } else if (inject === "lost-response") {
         const response = await route.fetch();
         assert.equal(response.status(), 200);
         await route.fulfill({ status: 504, json: { success: false, errorMsg: "等待结果超时。" } });
+      } else if (inject === "verification") {
+        const response = await route.fetch();
+        assert.equal(response.status(), 200);
+        const payload = await response.json();
+        payload.data.decision.suggestions = [];
+        payload.data.decision.errors = [{ code: "verify_failed", scope: "shop:1", message: "建议未通过校验。" }];
+        await route.fulfill({ response, json: payload });
+      } else if (inject === "auth-error") {
+        await route.fulfill({
+          status: 200,
+          headers: { "X-LocalLife-Agent-Error": "auth_error" },
+          json: {
+            success: true,
+            data: {
+              session_id: "s-auth",
+              turn_index: 1,
+              conditions: { people: 2, preference_text: "美食" },
+              bill_amount_fen: null,
+              conditions_confirmed: false,
+              orchestration: "pipeline",
+              decision: {
+                status: "failed",
+                missing: [],
+                question: null,
+                matched_type: null,
+                candidates: [],
+                evidence: [],
+                vouchers: [],
+                expenses: [],
+                suggestions: [],
+                limitations: [],
+                errors: [{ code: "auth_error", scope: "resolve_category", message: "业务接口拒绝了当前身份或权限。" }],
+                steps: [],
+                tool_calls: 1,
+              },
+            },
+          },
+        });
       } else {
         await route.continue();
       }
@@ -252,6 +309,7 @@ async function main() {
     });
     await page.getByText("请告诉我你的用餐人数。").waitFor();
     assert.equal(attempts.length, 1);
+    assert.equal(attempts[0].body.orchestration, "pipeline");
     await page.getByLabel("用餐人数", { exact: true }).fill("2");
     await page.getByLabel("人均预算（元）").fill("100");
     await page.getByText("位置与消费情景").click();
@@ -275,22 +333,44 @@ async function main() {
     assert.equal(attempts.length, 2);
 
     await page.getByLabel("人均预算（元）").fill("50");
+    failure = "budget-timeout";
+    await adjust.click();
+    await page.getByRole("alert").getByText(/请调整条件后重新提交/).waitFor();
+    const retry = page.getByRole("button", { name: "重试本轮" });
+    assert.equal(await retry.count(), 0);
+    assert.equal(await adjust.isEnabled(), true);
+    assert.equal(await page.getByLabel("人均预算（元）").inputValue(), "50");
+
     failure = "conflict";
     await adjust.click();
     await page.getByRole("alert").getByText(/正在执行/).waitFor();
-    failure = "timeout";
-    const retry = page.getByRole("button", { name: "重试本轮" });
+    failure = "lost-response";
     await retry.click();
     await page.getByRole("alert").getByText(/超时/).waitFor();
     await page.reload();
     await retry.click();
     await page.getByRole("heading", { name: "第 3 轮建议" }).waitFor();
-    assert.deepEqual(attempts[2], attempts[3]);
+    assert.notEqual(attempts[2].key, attempts[3].key);
     assert.deepEqual(attempts[3], attempts[4]);
-    assert.equal(attempts.length, 5);
+    assert.deepEqual(attempts[4], attempts[5]);
+    assert.equal(attempts.length, 6);
     assert.equal(await page.getByRole("link", { name: "美食小馆" }).count(), 0);
     assert.equal(await page.getByRole("link", { name: "美食烧烤" }).count(), 0);
     await page.getByRole("link", { name: "美食展馆" }).waitFor();
+    failure = "verification";
+    await adjust.click();
+    await page.getByText("本轮未能给出可用建议，请查看下方问题。").waitFor();
+    await page.getByText("建议未通过校验。").waitFor();
+    await page.getByLabel("想找的店铺类型").fill("美食小馆");
+    await page.getByLabel("人均预算（元）").fill("0");
+    await adjust.click();
+    await page.getByText("找到的候选商铺登记人均价均超过预算，可以调整预算后再试。").waitFor();
+    await page.getByText("本轮候选商铺的登记人均价均超过预算，已跳过优惠评估。").waitFor();
+    assert.equal(await page.getByText("本轮没有可推荐的商铺，可以调整条件再试。").count(), 0);
+    await page.getByLabel("人均预算（元）").fill("");
+    await adjust.click();
+    await page.getByRole("link", { name: "美食小馆" }).waitFor();
+    assert.deepEqual(attempts.at(-1).body.clear_fields, ["budget_per_person_fen"]);
     failure = "limit";
     await adjust.click();
     await page.getByRole("alert").getByText(/请开始新会话/).waitFor();
@@ -303,9 +383,15 @@ async function main() {
     await login(page, "13900000020");
     await page.getByRole("heading", { name: "商铺建议", exact: true }).waitFor();
     assert.equal(await page.getByLabel("人均预算（元）").inputValue(), "");
-    assert.equal(attempts.length, 6);
+    await page.getByLabel("想找的店铺类型").fill("美食");
+    await page.getByLabel("用餐人数", { exact: true }).fill("2");
+    failure = "auth-error";
+    await page.getByRole("button", { name: "查看建议" }).click();
+    await page.waitForURL("**/login.html?next=*");
+    assert.equal(await page.evaluate(() => sessionStorage.getItem("token")), null);
+    assert.equal(attempts.length, 11);
     assert.deepEqual(pageErrors, []);
-    console.log("Browser passed: login, follow-up, duplicate guard, evidence, estimate, refresh, 409/504 retry and persisted replay, budget adjustment, turn limit, account isolation, mobile width.");
+    console.log("Browser passed: login, follow-up, duplicate guard, evidence, estimate, refresh, budget timeout, persisted replay, verification feedback, turn limit, account isolation, mobile width.");
   } finally {
     await browser.close();
   }

@@ -57,11 +57,18 @@ async function decisionRequest(path, options = {}, timeout = 35000) {
     if (!response.ok || !payload?.success) {
       const message = payload?.errorMsg || "服务暂时不可用，请重试。";
       const code = response.headers.get("X-LocalLife-Agent-Error");
-      const retryable = (response.status === 409 && code !== "max_turns_exceeded") || response.status === 504;
-      const error = new Error(code === "max_turns_exceeded" ? `${message} 请开始新会话。` : retryable
-        ? `${message} 可以重试本轮。` : message);
+      const budgetTimeout = response.status === 504 && code === "timeout";
+      let guidance = "";
+      if (code === "max_turns_exceeded") guidance = "请开始新会话。";
+      else if (budgetTimeout) guidance = "请调整条件后重新提交。";
+      else if (code === "idempotency_conflict" || code === "idempotency_expired") guidance = "请重新提交条件。";
+      else if (code === "memory_changed") guidance = "";
+      else if (response.status === 504) guidance = "本轮结果待确认，可重试提交以恢复结果。";
+      else if (response.status === 409) guidance = "可以重试本轮。";
+      const error = new Error(guidance ? `${message} ${guidance}` : message);
       error.status = response.status;
       error.code = code;
+      error.budgetTimeout = budgetTimeout;
       throw error;
     }
     return payload.data;
@@ -90,7 +97,7 @@ new Vue({
     accountNotice: "",
     accountError: "",
     savedSessions: [],
-    sessionsOffset: null,
+    sessionsCursor: null,
     memories: [],
     memoriesBefore: null,
     profileForm: editableProfile(),
@@ -99,6 +106,11 @@ new Vue({
   computed: {
     decision() { return this.result?.decision; },
     limitations() { return [...new Set(this.decision.limitations)]; },
+    allCandidatesOverBudget() {
+      const candidates = this.decision?.candidates;
+      return Boolean(candidates?.length) &&
+        candidates.every((shop) => shop.budget_match?.status === "over_budget");
+    },
   },
   mounted() { this.initialize(); },
   methods: {
@@ -170,10 +182,20 @@ new Vue({
     },
     loadSessions(more = false) {
       return this.accountAction(async () => {
-        const offset = more ? this.sessionsOffset : 0;
-        const page = await decisionRequest(`/api/agent/sessions?offset=${offset}`);
-        this.savedSessions = more ? [...this.savedSessions, ...page.items] : page.items;
-        this.sessionsOffset = page.next_offset;
+        const path = more
+          ? `/api/agent/sessions?cursor=${encodeURIComponent(this.sessionsCursor)}`
+          : "/api/agent/sessions";
+        const page = await decisionRequest(path);
+        if (more) {
+          const seen = new Set(this.savedSessions.map((item) => item.session_id));
+          this.savedSessions = [
+            ...this.savedSessions,
+            ...page.items.filter((item) => !seen.has(item.session_id)),
+          ];
+        } else {
+          this.savedSessions = page.items;
+        }
+        this.sessionsCursor = page.next_cursor;
         if (!this.savedSessions.length) this.accountNotice = "没有可恢复的会话。";
       });
     },
@@ -187,6 +209,24 @@ new Vue({
         this.error = "";
         this.save();
         this.accountNotice = `已恢复第 ${result.turn_index} 轮。`;
+      });
+    },
+    removeSession(sessionId) {
+      if (this.pending) return;
+      return this.accountAction(async () => {
+        await decisionRequest(`/api/agent/sessions/detail?session_id=${encodeURIComponent(sessionId)}`, {
+          method: "DELETE",
+        });
+        this.savedSessions = this.savedSessions.filter((session) => session.session_id !== sessionId);
+        if (this.result?.session_id === sessionId) {
+          this.result = null;
+          this.pending = null;
+          this.exhausted = false;
+          this.error = "";
+          this.form = editable(null);
+          sessionStorage.removeItem(decisionStorage);
+        }
+        this.accountNotice = "已删除这条会话。";
       });
     },
     loadMemories(more = false) {
@@ -221,13 +261,23 @@ new Vue({
         this.accountNotice = "已删除这条记忆。";
       });
     },
+    clearEpisodes() {
+      return this.accountAction(async () => {
+        const { deleted } = await decisionRequest("/api/agent/memory?kind=decision_turn", {
+          method: "DELETE",
+        });
+        this.memories = this.memories.filter((memory) => Boolean(memory.profile));
+        this.memoriesBefore = null;
+        this.accountNotice = deleted ? "已清空保存的决策摘要。" : "没有可清空的决策摘要。";
+      });
+    },
     voucherStatus(status) {
       return {
         within_window: "本轮评估时在资料标注的有效期内 · 使用资格未核验",
         expired: "本轮评估时优惠资料已过期",
         upcoming: "本轮评估时优惠资料尚未生效",
         unlisted: "本轮评估时优惠资料已下架",
-        unknown: "本轮评估时有效期未知",
+        unknown: "本轮评估时有效期未知 · 尚未确认可用",
       }[status];
     },
     citations(shop) {
@@ -267,8 +317,19 @@ new Vue({
         }).filter(([, value]) => value !== null));
         const body = {
           conditions, conditions_confirmed: confirmed,
-          orchestration: this.useModelPlanner ? "model_planner" : "supervisor",
+          orchestration: this.useModelPlanner ? "model_planner" : "pipeline",
         };
+        const previous = this.result?.explicit_conditions || this.result?.conditions || null;
+        if (previous) {
+          const clearFields = [];
+          if (budget === "" && previous.budget_per_person_fen != null) clearFields.push("budget_per_person_fen");
+          if (radius === "" && previous.radius_m != null) clearFields.push("radius_m");
+          if (longitude === "" && latitude === "" && (previous.longitude != null || previous.latitude != null)) {
+            clearFields.push("location");
+          }
+          if (bill === "" && this.result?.bill_amount_fen != null) clearFields.push("bill_amount_fen");
+          if (clearFields.length) body.clear_fields = clearFields;
+        }
         if (this.useMemory) body.memory_enabled = true;
         if (this.result) body.session_id = this.result.session_id;
         if (bill !== "") body.bill_amount_fen = fen(bill);
@@ -291,16 +352,25 @@ new Vue({
       this.busy = true;
       try {
         const { key, body } = this.pending;
-        this.result = await decisionRequest("/api/agent/turn", {
+        const result = await decisionRequest("/api/agent/turn", {
           method: "POST",
           headers: { "Content-Type": "application/json", "Idempotency-Key": key },
           body: JSON.stringify(body),
         });
+        if (result?.decision?.status === "failed" && result.decision.errors?.some((item) => item.code === "auth_error")) {
+          this.pending = null;
+          this.save();
+          sessionStorage.removeItem("token");
+          location.replace(`/login.html?next=${encodeURIComponent(decisionPage)}`);
+          return;
+        }
+        this.result = result;
         this.pending = null;
         this.form = editable(this.result);
         this.save();
       } catch (error) {
-        if (error.status === 422 || ["max_turns_exceeded", "model_unavailable"].includes(error.code)) {
+        if (error.budgetTimeout || error.status === 422 ||
+            ["max_turns_exceeded", "model_unavailable", "idempotency_conflict", "idempotency_expired"].includes(error.code)) {
           this.pending = null;
           this.exhausted = error.code === "max_turns_exceeded";
           this.save();
