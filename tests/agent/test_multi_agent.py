@@ -8,13 +8,14 @@ import time
 
 import httpx2
 import pytest
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from app.agent.business_client import BusinessAPIClient
 from app.agent.multi_agent import run_multi_agent
-from app.agent.run_context import RunBudget
+from app.agent.run_context import AgentContext, RunBudget
 from app.agent.schemas import DecisionRequest
 from app.agent.session import InMemorySessionStore, TurnRequest, run_turn
+from app.agent.tool_agent import MAX_END_REPAIRS, SEARCH_REPAIR_PROMPT, run_single_agent
 from app.agent.trace import TurnTrace
 from app.agent.trace_store import InMemoryTraceStore
 from fake_model import ScriptedDecisionModel
@@ -115,6 +116,76 @@ def _make_client(*, name_fn=None, evidence_fn=None, voucher_fn=None, expense_fn=
         trust_env=False,
     )
     return http, BusinessAPIClient(http, token="test-token")
+
+
+@pytest.mark.parametrize("mode,runner,agent_id", [
+    ("single_agent", run_single_agent, "single_agent"),
+    ("multi_agent", run_multi_agent, "master"),
+])
+@pytest.mark.parametrize("scenario", ["recover", "always_empty", "budget_exhausted"])
+def test_premature_model_end_repair(mode, runner, agent_id, scenario):
+    async def run():
+        model_calls = []
+        search_calls = []
+
+        def search(_request):
+            search_calls.append(context.model_calls)
+            return httpx2.Response(200, json=_ok([]))
+
+        async def respond(messages, names):
+            action = "delegate" if names == {"delegate"} else "find_shops"
+            model_calls.append(action)
+            if len(model_calls) > 1 and isinstance(messages[-1], HumanMessage):
+                assert messages[-1].content == SEARCH_REPAIR_PROMPT
+                assert isinstance(messages[-2], AIMessage)
+                if scenario == "recover":
+                    args = {"task": "检索商铺", "tools": ["find_shops"]} if action == "delegate" else {}
+                    return AIMessage(content="", tool_calls=[{"name": action, "args": args, "id": "search"}])
+            return AIMessage(content='{"recommendations": [], "excluded": []}')
+
+        http, client = _make_client(name_fn=search)
+        store = InMemoryTraceStore()
+        trace = TurnTrace(mode, store=store, user_id=1, session_id="s-repair")
+        budget = RunBudget(max_model_calls=1) if scenario == "budget_exhausted" else RunBudget()
+        context = AgentContext(client, budget=budget, trace=trace, agent_id=agent_id)
+        model = _CustomMultiModel(respond, worker_fn=respond if mode == "single_agent" else None)
+        async with http:
+            result = await runner(client, DecisionRequest(people=2, preference_text="小馆"), model=model, context=context)
+        await trace.finish_persistent(status=result["status"], session_id="s-repair")
+        view = await store.get_trace(trace.trace_id, user_id=1)
+        steps = [s for s in view["steps"] if s["kind"] == "model_call" and s["agent_id"] == agent_id]
+        assert "repair" not in steps[0]["input"]
+
+        if scenario == "recover":
+            assert result["status"] == "completed"
+            assert result["tool_calls"] == 1
+            assert steps[1]["input"]["repair"] == "1/2"
+            assert steps[1]["output"]["tool_calls"] == [model_calls[1]]
+            if mode == "single_agent":
+                assert len(model_calls) == context.model_calls == 2
+                assert search_calls == [2]
+            else:
+                assert len(model_calls) == 3
+                assert context.model_calls == 4
+                assert search_calls == [3]
+                assert "repair" not in steps[2]["input"]
+        elif scenario == "always_empty":
+            assert result["status"] == "failed"
+            assert result["errors"][0]["code"] == "model_output_error"
+            assert len(model_calls) == context.model_calls == len(steps) == 1 + MAX_END_REPAIRS
+            assert [s["input"]["repair"] for s in steps[1:]] == [
+                f"{i}/{MAX_END_REPAIRS}" for i in range(1, MAX_END_REPAIRS + 1)
+            ]
+            assert search_calls == []
+        else:
+            assert result["status"] == "failed"
+            assert result["errors"][0]["code"] == "model_budget_exceeded"
+            assert len(model_calls) == context.model_calls == 1
+            assert len(steps) == 2 and steps[1]["status"] == "rejected"
+            assert steps[1]["input"]["repair"] == "1/2"
+            assert search_calls == []
+
+    asyncio.run(run())
 
 
 def test_parallel_subagents_actually_overlap_and_run_concurrently():
