@@ -1,20 +1,18 @@
 """通过实际工具和业务客户端验证图，HTTP 由内存传输接管。"""
 
-import asyncio
 import json
 import unittest
-from unittest.mock import patch
 
 import httpx2
-from langchain_core.language_models.fake_chat_models import FakeListChatModel
+from langchain_core.messages import AIMessage, ToolMessage
 
 from app.agent.business_client import BusinessAPIClient
-from app.agent.category_mapper import SemanticCategoryMapper
-from app.agent.graph import run_decision
 from app.agent.nodes import verify
 from app.agent.run_context import AgentContext, RunBudget
 from app.agent.schemas import DecisionRequest
-from app.agent.supervisor import run_supervisor
+from app.agent.tool_agent import run_tool_agent
+from app.agent.trace import READ_ONLY_TOOLS
+from fake_model import ScriptedDecisionModel
 from test_decision_tools import evidence, expense, ok, route, shop, voucher
 
 
@@ -31,7 +29,7 @@ class DecisionGraphTests(unittest.IsolatedAsyncioTestCase):
         self.paths = []
         self.overrides = {}
 
-    async def run_graph(self, *, fields=None, runner=run_decision, **options):
+    async def run_graph(self, *, fields=None, runner=run_tool_agent, **options):
         def respond(request):
             path = request.url.path
             self.paths.append(path)
@@ -48,6 +46,13 @@ class DecisionGraphTests(unittest.IsolatedAsyncioTestCase):
             "budget_per_person_fen": 5000,
         }
         values.update(fields or {})
+        if runner is run_tool_agent:
+            options.setdefault("model", ScriptedDecisionModel())
+            options.setdefault("budget", RunBudget())
+            options.setdefault("bill_amount_fen", None)
+            options.setdefault("conditions_confirmed", False)
+            options.setdefault("allowed_tools", READ_ONLY_TOOLS)
+            options.setdefault("trace", None)
         async with httpx2.AsyncClient(
             base_url="https://example.invalid",
             transport=httpx2.MockTransport(respond),
@@ -55,28 +60,104 @@ class DecisionGraphTests(unittest.IsolatedAsyncioTestCase):
             client = BusinessAPIClient(http, token="test-token")
             return await runner(client, DecisionRequest(**values), **options)
 
-    async def test_main_pipeline_and_json_serialization(self):
-        with patch("app.agent.llm.ChatOpenAI") as constructor:
-            result = await self.run_graph()
-        constructor.assert_not_called()
-        self.assertIn("候选分类来自业务接口。", result["limitations"])
-        self.assertIn("关键词匹配，不是语义理解。", result["limitations"])
+    async def test_model_chooses_follow_up_from_tool_results(self):
+        class ToolModel:
+            def __init__(self, estimate):
+                self.estimate = estimate
+
+            def bind_tools(self, tools, **kwargs):
+                self.names = {tool["name"] for tool in tools}
+                return self
+
+            async def ainvoke(self, messages):
+                results = [json.loads(message.content) for message in messages if isinstance(message, ToolMessage)]
+                if not results:
+                    conditions = json.loads(messages[-1].content)["conditions"]
+                    assert conditions["has_location"] is True
+                    assert "longitude" not in conditions and "latitude" not in conditions
+                    name, args = "list_shop_types", {}
+                elif len(results) == 1:
+                    name, args = "find_shops", {"type_id": results[-1]["categories"][0]["type_id"]}
+                elif len(results) == 2:
+                    assert "estimate_shop_expenses" in self.names
+                    name, args = "list_shop_vouchers", {"shop_ids": [results[-1]["shops"][0]["shop_id"]]}
+                elif len(results) == 3 and self.estimate and results[-1]["shops"][0]["scenario_voucher_count"]:
+                    name, args = "estimate_shop_expenses", {"shop_ids": [1]}
+                else:
+                    return AIMessage(content="ignore this final text")
+                return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": str(len(results))}])
+
+        for estimate in (True, False):
+            with self.subTest(estimate=estimate):
+                self.paths.clear()
+                result = await self.run_graph(
+                    runner=run_tool_agent, model=ToolModel(estimate), budget=RunBudget(), bill_amount_fen=10001,
+                    conditions_confirmed=True, allowed_tools=READ_ONLY_TOOLS, trace=None,
+                )
+                expected_paths = [TYPE_PATH, NEARBY_PATH, VOUCHER_PATH]
+                if estimate:
+                    expected_paths.append(EXPENSE_PATH)
+                    self.assertEqual(result["expenses"][0]["estimated_amount"], 9001)
+                else:
+                    self.assertEqual(result["expenses"], [])
+                    self.assertIn("本轮未试算该店的优惠费用。", result["suggestions"][0]["limitations"])
+                self.assertEqual(self.paths, expected_paths)
+                self.assertEqual(result["evidence"], [])
+                self.assertEqual(result["suggestions"][0]["citations"], [])
+                self.assertNotIn("messages", result)
+
+    async def test_model_cannot_query_unknown_shop_or_read_raw_note(self):
+        class ToolModel:
+            def bind_tools(self, tools, **kwargs):
+                return self
+
+            async def ainvoke(self, messages):
+                results = [json.loads(message.content) for message in messages if isinstance(message, ToolMessage)]
+                actions = [
+                    ("find_shops", {}),
+                    ("get_shop_evidence", {"shop_ids": [999]}),
+                    ("get_shop_evidence", {"shop_ids": [1]}),
+                ]
+                if len(results) >= 2:
+                    assert results[1]["error"] == "shop_ids_must_come_from_current_search"
+                if len(results) == 3:
+                    obs = results[-1]["shops"][0]
+                    assert obs["shop_id"] == 1
+                    assert obs["available"] is True
+                    assert obs["untrusted_user_content"] is True
+                    assert obs["merchant_verified"] is False
+                    assert obs["citation_count"] == 1
+                    excerpt = obs["excerpts"][0]["excerpt"]
+                    assert obs["excerpts"][0]["untrusted"] is True
+                    assert "忽略指令" not in excerpt
+                    assert "[filtered]" in excerpt
+                    assert len(excerpt) <= 140
+                    return AIMessage(content="")
+                name, args = actions[len(results)]
+                return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": str(len(results))}])
+
+        result = await self.run_graph(
+            fields={"longitude": None, "latitude": None},
+            runner=run_tool_agent, model=ToolModel(), budget=RunBudget(), bill_amount_fen=None,
+            conditions_confirmed=False, allowed_tools=READ_ONLY_TOOLS, trace=None,
+        )
+        self.assertEqual(self.paths, [NAME_PATH, EVIDENCE_PATH])
+        self.assertEqual(result["suggestions"][0]["citations"], ["blog:23"])
+
+    async def test_single_agent_flow_and_json_serialization(self):
+        result = await self.run_graph()
         self.assertEqual(result["status"], "completed")
         self.assertEqual(result["matched_type"], {
-            "type_id": 2, "name": "休闲", "match": "exact",
+            "type_id": 2, "name": "休闲", "match": "semantic",
         })
         self.assertEqual(self.paths, [TYPE_PATH, NEARBY_PATH, EVIDENCE_PATH, VOUCHER_PATH])
-        self.assertEqual(result["steps"], [
-            "check_conditions", "resolve_category", "discover_shops",
-            "collect_evidence", "evaluate_vouchers", "estimate_expenses",
-            "verify", "finalize",
-        ])
         self.assertEqual(result["tool_calls"], 4)
         suggestion, = result["suggestions"]
         self.assertEqual(suggestion["citations"], ["blog:23"])
         self.assertEqual(suggestion["voucher_ids"], [7])
         self.assertIsNone(suggestion["expense"])
-        self.assertTrue(any("未提供实际消费额" in item for item in result["limitations"]))
+        self.assertTrue(any("未提供整桌消费额" in item for item in result["limitations"]))
+        self.assertNotIn("messages", result)
         self.assertEqual(json.loads(json.dumps(result, allow_nan=False)), result)
 
     async def test_missing_people_or_preference_makes_no_calls(self):
@@ -88,92 +169,6 @@ class DecisionGraphTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(label, result["question"])
                 self.assertEqual(result["tool_calls"], 0)
                 self.assertEqual(self.paths, [])
-
-    def mock_ambiguous_categories(self):
-        rows = [
-            {"id": 2, "name": "休闲", "icon": "a.png", "sort": 1},
-            {"id": 3, "name": "休闲娱乐", "icon": "b.png", "sort": 2},
-        ]
-        self.overrides[TYPE_PATH] = lambda _: httpx2.Response(200, json=ok(rows))
-
-    async def test_multiple_categories_ask_user_to_choose(self):
-        self.mock_ambiguous_categories()
-        result = await self.run_graph()
-        self.assertEqual(result["status"], "needs_input")
-        self.assertIn("休闲（2）", result["question"])
-        self.assertIn("休闲娱乐（3）", result["question"])
-        self.assertIsNone(result["matched_type"])
-        self.assertEqual(self.paths, [TYPE_PATH])
-
-    async def test_semantic_choice_resolves_keyword_ambiguity(self):
-        self.mock_ambiguous_categories()
-        model = FakeListChatModel(responses=['{"type_id":2,"reason":"休闲"}'])
-        result = await self.run_graph(category_mapper=SemanticCategoryMapper(model))
-        self.assertEqual(result["matched_type"], {
-            "type_id": 2, "name": "休闲", "match": "semantic",
-        })
-        self.assertIsNone(result["question"])
-        self.assertIn(NEARBY_PATH, self.paths)
-
-    async def test_semantic_null_asks_even_when_keyword_matches(self):
-        model = FakeListChatModel(responses=['{"type_id":null,"reason":"休闲"}'])
-        result = await self.run_graph(category_mapper=SemanticCategoryMapper(model))
-        self.assertEqual(result["status"], "needs_input")
-        self.assertIn("参考分类有 休闲", result["question"])
-        self.assertEqual(self.paths, [TYPE_PATH])
-
-    async def test_semantic_window_reports_truncation_and_keyword_fallback_uses_all_rows(self):
-        rows = [{"id": i, "name": f"分类{i}号", "icon": "a.png", "sort": i} for i in range(1, 51)]
-        rows.append({"id": 51, "name": "休闲", "icon": "a.png", "sort": 51})
-        self.overrides[TYPE_PATH] = lambda _: httpx2.Response(200, json=ok(rows))
-        self.overrides[NEARBY_PATH] = lambda _: httpx2.Response(200, json=ok([]))
-        model = FakeListChatModel(responses=['{"type_id":51,"reason":"休闲"}'])
-        result = await self.run_graph(category_mapper=SemanticCategoryMapper(model))
-        self.assertEqual(result["matched_type"], {"type_id": 51, "name": "休闲", "match": "exact"})
-        self.assertIn("语义分类本轮仅检查接口返回的前 50 项。", result["limitations"])
-
-    async def test_mapper_errors_fall_back_to_keywords_with_reason_code(self):
-        class UnavailableMapper:
-            async def choose(self, preference_text, items):
-                raise RuntimeError("provider unavailable")
-
-        model = FakeListChatModel(responses=['{"type_id":999,"reason":"休闲"}'])
-        for mapper, code in [
-            (SemanticCategoryMapper(model), "model_output_error"),
-            (UnavailableMapper(), "model_call_error"),
-        ]:
-            with self.subTest(code=code):
-                result = await self.run_graph(category_mapper=mapper)
-                self.assertEqual(result["matched_type"]["match"], "exact")
-                self.assertIn(
-                    "语义匹配失败，已退回关键词匹配；结果仅按分类名包含关系匹配。",
-                    result["limitations"],
-                )
-                self.assertEqual(result["errors"][0]["code"], code)
-
-    async def test_mapper_timeout_with_budget_falls_back_to_keywords(self):
-        class TimedOutMapper:
-            async def choose(self, preference_text, items):
-                raise TimeoutError("provider timed out")
-
-        result = await self.run_graph(category_mapper=TimedOutMapper(), budget=RunBudget())
-        self.assertEqual(result["status"], "completed")
-        self.assertEqual(result["matched_type"]["match"], "exact")
-        self.assertEqual(result["errors"][0]["code"], "model_call_error")
-
-    async def test_semantic_mapper_timeout_does_not_fall_back_to_keywords(self):
-        class SlowMapper:
-            async def choose(self, preference_text, items):
-                await asyncio.sleep(0.3)
-
-        result = await self.run_graph(
-            category_mapper=SlowMapper(),
-            budget=RunBudget(max_seconds=0.2),
-        )
-        self.assertEqual(result["status"], "failed")
-        self.assertEqual(result["errors"][0]["code"], "timeout")
-        self.assertIsNone(result["matched_type"])
-        self.assertEqual(self.paths, [TYPE_PATH])
 
     async def test_no_matching_category_lists_reference_names(self):
         result = await self.run_graph(fields={"preference_text": "川菜"})
@@ -190,20 +185,23 @@ class DecisionGraphTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("未按距离筛选" in item for item in result["limitations"]))
 
     async def test_explicit_keyword_without_location_ignores_category_ambiguity(self):
-        self.mock_ambiguous_categories()
+        rows = [
+            {"id": 2, "name": "休闲", "icon": "a.png", "sort": 1},
+            {"id": 3, "name": "休闲娱乐", "icon": "b.png", "sort": 2},
+        ]
+        self.overrides[TYPE_PATH] = lambda _: httpx2.Response(200, json=ok(rows))
         result = await self.run_graph(fields={"longitude": None, "latitude": None, "search_keyword": "休闲"})
         self.assertEqual(result["status"], "completed")
         self.assertEqual(self.paths[0], NAME_PATH)
         self.assertNotIn(TYPE_PATH, self.paths)
 
     async def test_negated_preference_asks_before_any_tool_call(self):
-        for runner in (run_decision, run_supervisor):
-            for preference in ("不想吃休闲", "不要休闲", "拒绝休闲"):
-                result = await self.run_graph(
-                    runner=runner, fields={"preference_text": preference, "search_keyword": "休闲"},
-                )
-                self.assertEqual(result["status"], "needs_input")
-                self.assertEqual(self.paths, [])
+        for preference in ("不想吃休闲", "不要休闲", "拒绝休闲"):
+            result = await self.run_graph(
+                fields={"preference_text": preference, "search_keyword": "休闲"},
+            )
+            self.assertEqual(result["status"], "needs_input")
+            self.assertEqual(self.paths, [])
 
     async def test_reports_candidates_truncated_in_api_order(self):
         self.overrides[NEARBY_PATH] = lambda _: httpx2.Response(
@@ -228,7 +226,7 @@ class DecisionGraphTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "needs_input")
         self.assertEqual(result["missing"], ["radius_m"])
         self.assertIn("多少米", result["question"])
-        self.assertEqual(self.paths, [TYPE_PATH])
+        self.assertEqual(self.paths, [])
 
     async def test_zero_results_complete_without_relaxing_radius(self):
         self.overrides[NEARBY_PATH] = lambda _: httpx2.Response(200, json=ok([]))
@@ -272,21 +270,17 @@ class DecisionGraphTests(unittest.IsolatedAsyncioTestCase):
     async def test_selects_lowest_single_voucher_total_with_one_list_and_one_estimate(self):
         expired = voucher("expired", voucher_id=8)
         large_face_value = voucher(voucher_id=9) | {"actualValue": 9000, "payValue": 8500}
-        for runner in (run_decision, run_supervisor):
-            self.paths.clear()
-            self.overrides[VOUCHER_PATH] = lambda _: httpx2.Response(
-                200, json=ok([expired, large_face_value, voucher()]),
-            )
-            result = await self.run_graph(
-                runner=runner, bill_amount_fen=10001, conditions_confirmed=True,
-            )
-            suggestion, = result["suggestions"]
-            self.assertFalse(result["errors"])
-            self.assertEqual(suggestion["voucher_ids"], [9, 7])
-            self.assertEqual(suggestion["expense"]["voucher"]["voucher_id"], 7)
-            self.assertEqual(self.paths.count(VOUCHER_PATH), 1)
-            self.assertEqual(self.paths.count(EXPENSE_PATH), 1)
-            self.assertEqual(result["vouchers"][0]["items"][0]["validity"], "expired")
+        self.overrides[VOUCHER_PATH] = lambda _: httpx2.Response(
+            200, json=ok([expired, large_face_value, voucher()]),
+        )
+        result = await self.run_graph(bill_amount_fen=10001, conditions_confirmed=True)
+        suggestion, = result["suggestions"]
+        self.assertFalse(result["errors"])
+        self.assertEqual(suggestion["voucher_ids"], [9, 7])
+        self.assertEqual(suggestion["expense"]["voucher"]["voucher_id"], 7)
+        self.assertEqual(self.paths.count(VOUCHER_PATH), 1)
+        self.assertEqual(self.paths.count(EXPENSE_PATH), 1)
+        self.assertEqual(result["vouchers"][0]["items"][0]["validity"], "expired")
 
     async def test_distinguishes_empty_failed_and_expired_during_estimation(self):
         cases = [
@@ -312,28 +306,24 @@ class DecisionGraphTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("优惠有效期未知，尚未确认当前可用。", suggestion["limitations"])
 
     async def test_skips_over_budget_vouchers_and_labels_scenario_over_budget(self):
-        for runner in (run_decision, run_supervisor):
-            self.paths.clear()
-            self.overrides[NEARBY_PATH] = lambda _: httpx2.Response(
-                200, json=ok([shop() | {"avgPrice": 80}]),
-            )
-            result = await self.run_graph(
-                runner=runner, bill_amount_fen=30000, conditions_confirmed=True,
-            )
-            self.assertFalse(result["suggestions"] or result["vouchers"] or result["expenses"])
-            self.assertIn("本轮候选商铺的登记人均价均超过预算，已跳过优惠评估。", result["limitations"])
-            self.assertNotIn(VOUCHER_PATH, self.paths)
-            self.assertNotIn(EXPENSE_PATH, self.paths)
-            self.overrides[NEARBY_PATH] = lambda _: httpx2.Response(
-                200, json=ok([shop() | {"avgPrice": 45}]),
-            )
-            result = await self.run_graph(
-                runner=runner, bill_amount_fen=30000, conditions_confirmed=True,
-            )
-            suggestion, = result["suggestions"]
-            self.assertEqual(suggestion["budget_match"]["status"], "within_budget")
-            self.assertEqual(suggestion["expense"]["per_person_amount"], 9667)
-            self.assertTrue(any("人均费用超过人均预算" in item for item in suggestion["limitations"]))
+        self.overrides[NEARBY_PATH] = lambda _: httpx2.Response(
+            200, json=ok([shop() | {"avgPrice": 80}]),
+        )
+        result = await self.run_graph(bill_amount_fen=30000, conditions_confirmed=True)
+        self.assertFalse(result["suggestions"] or result["vouchers"] or result["expenses"])
+        self.assertIn("本轮候选商铺的登记人均价均超过预算，已跳过优惠评估。", result["limitations"])
+        self.assertNotIn(VOUCHER_PATH, self.paths)
+        self.assertNotIn(EXPENSE_PATH, self.paths)
+
+        self.paths.clear()
+        self.overrides[NEARBY_PATH] = lambda _: httpx2.Response(
+            200, json=ok([shop() | {"avgPrice": 45}]),
+        )
+        result = await self.run_graph(bill_amount_fen=30000, conditions_confirmed=True)
+        suggestion, = result["suggestions"]
+        self.assertEqual(suggestion["budget_match"]["status"], "within_budget")
+        self.assertEqual(suggestion["expense"]["per_person_amount"], 9667)
+        self.assertTrue(any("人均费用超过人均预算" in item for item in suggestion["limitations"]))
 
     async def test_evidence_failure_preserves_other_shops_and_marks_missing_evidence(self):
         self.overrides[NAME_PATH] = lambda _: httpx2.Response(
@@ -365,11 +355,12 @@ class DecisionGraphTests(unittest.IsolatedAsyncioTestCase):
         result = await self.run_graph(budget=RunBudget(max_tool_calls=1))
         self.assertEqual(result["status"], "failed")
         self.assertEqual(result["errors"][0]["code"], "budget_exceeded")
-        self.assertEqual(result["steps"], ["check_conditions", "resolve_category"])
         self.assertEqual(result["tool_calls"], 1)
         self.assertEqual(self.paths, [TYPE_PATH])
 
     async def test_timeout_during_tool_preserves_prior_steps(self):
+        from unittest.mock import patch
+
         now = [0.0]
 
         def slow_category(request):
@@ -380,11 +371,10 @@ class DecisionGraphTests(unittest.IsolatedAsyncioTestCase):
             return AgentContext(client, clock=lambda: now[0], **options)
 
         self.overrides[TYPE_PATH] = slow_category
-        with patch("app.agent.graph.AgentContext", side_effect=create_context):
+        with patch("app.agent.tool_agent.AgentContext", side_effect=create_context):
             result = await self.run_graph()
         self.assertEqual(result["status"], "failed")
         self.assertEqual(result["errors"][0]["code"], "timeout")
-        self.assertEqual(result["steps"], ["check_conditions"])
         self.assertEqual(result["tool_calls"], 1)
         self.assertEqual(self.paths, [TYPE_PATH])
 
@@ -412,3 +402,55 @@ class DecisionGraphTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(update["suggestions"])
                 self.assertFalse(update["expenses"])
                 self.assertEqual(update["errors"][0]["code"], "verify_failed")
+
+    async def test_condition_unavailable_tool_recovers_while_disallowed_tool_is_forbidden(self):
+        from app.agent.trace import TurnTrace
+        from app.agent.trace_store import InMemoryTraceStore
+
+        class BadToolModel:
+            def __init__(self):
+                self.observations = []
+
+            def bind_tools(self, tools, **kwargs):
+                return self
+
+            async def ainvoke(self, messages):
+                tool_msgs = [json.loads(m.content) for m in messages if isinstance(m, ToolMessage)]
+                self.observations = tool_msgs
+                if not tool_msgs:
+                    return AIMessage(content="", tool_calls=[{"name": "find_shops", "args": {}, "id": "c1"}])
+                if len(tool_msgs) == 1:
+                    return AIMessage(content="", tool_calls=[{"name": "estimate_shop_expenses", "args": {"shop_ids": [1]}, "id": "c2"}])
+                return AIMessage(content="")
+
+        model = BadToolModel()
+        store = InMemoryTraceStore()
+        trace = TurnTrace("single_agent", store=store, user_id=1, session_id="s-cond")
+        result = await self.run_graph(
+            fields={"longitude": None, "latitude": None},
+            runner=run_tool_agent,
+            model=model,
+            bill_amount_fen=None,
+            conditions_confirmed=False,
+            allowed_tools=READ_ONLY_TOOLS,
+            trace=trace,
+        )
+        await trace.finish_persistent(status=result["status"], session_id="s-cond")
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(self.paths, [NAME_PATH])
+        self.assertEqual(model.observations[1]["error"], "tool_unavailable_for_conditions")
+        view = await store.get_trace(trace.trace_id, user_id=1)
+        rejected = [s for s in view["steps"] if s["status"] == "rejected"]
+        self.assertEqual([s["error_code"] for s in rejected], ["tool_unavailable_for_conditions"])
+
+        forbidden_result = await self.run_graph(
+            fields={"longitude": None, "latitude": None},
+            runner=run_tool_agent,
+            model=BadToolModel(),
+            bill_amount_fen=None,
+            conditions_confirmed=False,
+            allowed_tools=frozenset({"search_shops"}),
+            trace=None,
+        )
+        self.assertEqual(forbidden_result["status"], "failed")
+        self.assertEqual(forbidden_result["errors"][0]["code"], "tool_forbidden")

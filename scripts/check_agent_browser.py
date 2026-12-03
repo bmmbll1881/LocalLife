@@ -6,8 +6,30 @@ import os
 from pathlib import Path
 import subprocess
 
-from scripts.agent_recovery_cases import isolated_environment
-from scripts.check_step11_model_http import summarize
+from scripts.isolated_env import isolated_environment
+
+
+def summarize(rows):
+    durations = sorted(row["duration_ms"] for row in rows)
+    return {
+        "rounds": len(rows), "passed": sum(row["passed"] for row in rows),
+        "route_passed": (
+            sum(row.get("route_passed", False) for row in rows)
+            if any("route_passed" in row for row in rows) else None
+        ),
+        "http_errors": sum(not 200 <= row["http"] < 300 for row in rows),
+        "p50_ms": durations[(len(durations) - 1) // 2] if durations else None,
+        "p95_ms": durations[(95 * len(durations) + 99) // 100 - 1] if durations else None,
+        "tool_calls": (
+            sum(row["tool_calls"] for row in rows)
+            if rows and all(row.get("tool_calls") is not None for row in rows) else None
+        ),
+        "model_attempts": sum(row["attempts"] or 0 for row in rows),
+        "retries": sum(max(0, (row["attempts"] or 0) - (row["calls"] or 0)) for row in rows),
+        "usage_responses": sum(row["usage_responses"] or 0 for row in rows),
+        "input_tokens": sum(row["input_tokens"] or 0 for row in rows),
+        "output_tokens": sum(row["output_tokens"] or 0 for row in rows),
+    }
 
 
 def enrich_model_report(path):
@@ -37,7 +59,7 @@ def main():
     args = parser.parse_args()
     if args.report is not None and not args.planner_unavailable:
         parser.error("--report requires --planner-unavailable")
-    with isolated_environment(real_model=args.real_model is not None) as server:
+    with isolated_environment(real_model=not args.planner_unavailable) as server:
         server.start()
         command = [
             "node", str(Path(__file__).with_suffix(".cjs")), server.base_url,

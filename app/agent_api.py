@@ -13,6 +13,7 @@ from app.agent.session import (
     SessionConflict, SessionLimitExceeded, TurnInput, TurnRequest, TurnResult, run_turn,
 )
 from app.agent.trace import TRACE_HEADER, TurnTrace
+from app.agent.trace_store import TraceWriteError
 from app.security import authorization_token, required_user
 
 
@@ -99,6 +100,42 @@ async def delete_session(
     return Response(status_code=204)
 
 
+@router.get("/traces/{trace_id}")
+async def get_trace_detail(
+    trace_id: Annotated[str, Path(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")],
+    request: Request,
+    user=Depends(required_user),
+):
+    store = getattr(request.app.state, "agent_traces", None)
+    if store is None:
+        raise HTTPException(404, "追踪记录不存在或已过期。")
+    data = await store.get_trace(
+        trace_id,
+        user_id=user["id"],
+        auth_epoch=getattr(request.state, "auth_epoch", None),
+    )
+    if data is None:
+        raise HTTPException(404, "追踪记录不存在或已过期。")
+    return {"success": True, "data": data}
+
+
+async def _finish_failed_trace(
+    trace: TurnTrace,
+    *,
+    status: str = "failed",
+    error_code: str,
+    error_message: str,
+) -> None:
+    try:
+        await trace.finish_persistent(
+            status=status,
+            error_code=error_code,
+            error_message=error_message,
+        )
+    except TraceWriteError:
+        pass
+
+
 @router.post("/turn", response_model=TurnResponse)
 async def turn(
     body: TurnInput,
@@ -109,9 +146,22 @@ async def turn(
         str | None, Header(min_length=1, max_length=128, pattern=r"^[!-~]+$")
     ] = None,
 ):
-    trace = TurnTrace(body.orchestration)
-    headers = {TRACE_HEADER: trace.trace_id}
     state = request.app.state
+    model = state.agent_model
+    model_name = (
+        getattr(model, "model_name", None) or getattr(model, "model", None)
+        if model is not None
+        else None
+    )
+    trace = TurnTrace(
+        body.orchestration,
+        store=getattr(state, "agent_traces", None),
+        user_id=user["id"],
+        session_id=body.session_id,
+        model_name=model_name,
+        auth_epoch=getattr(request.state, "auth_epoch", 0) or 0,
+    )
+    headers = {TRACE_HEADER: trace.trace_id}
     status = "failed"
     errors = ()
     usage = ModelUsage()
@@ -121,26 +171,37 @@ async def turn(
         client = BusinessAPIClient(state.agent_http, token=authorization_token(request),
                                    knowledge=getattr(state, "agent_knowledge", None))
         result = await run_turn(
-            state.agent_sessions, client, turn_request, model=state.agent_model, trace=trace,
+            state.agent_sessions, client, turn_request, model=model, trace=trace,
             idempotency_key=idempotency_key,
             auth_epoch=request.state.auth_epoch,
         )
+        effective_trace_id = result.trace_id or trace.trace_id
+        trace.trace_id = effective_trace_id
         output = TurnResponse(data=result)
         errors = tuple(error.get("code") for error in result.decision.get("errors", []))
         status = result.decision["status"]
-        response_headers = headers | usage.headers()
+        response_headers = {TRACE_HEADER: effective_trace_id} | usage.headers()
         if status == "failed" and "auth_error" in errors:
             response_headers["X-LocalLife-Agent-Error"] = "auth_error"
         response.headers.update(response_headers)
         return output
+    except TraceWriteError as error:
+        errors = ("trace_write_failed",)
+        raise HTTPException(
+            500,
+            error.message,
+            headers=headers | usage.headers() | {"X-LocalLife-Agent-Error": "trace_write_failed"},
+        ) from None
     except SessionConflict as error:
         errors = (error.code,)
+        await _finish_failed_trace(trace, error_code=error.code, error_message=error.message)
         raise HTTPException(
             409, error.message, headers=headers | {"X-LocalLife-Agent-Error": error.code},
         ) from None
     except SessionLimitExceeded as error:
         limited = error.code == "max_turns_exceeded"
         errors = ("max_turns_exceeded" if limited else "session_capacity",)
+        await _finish_failed_trace(trace, error_code=errors[0], error_message=error.message)
         raise HTTPException(
             409 if limited else 503,
             error.message,
@@ -148,18 +209,18 @@ async def turn(
         ) from None
     except ModelNotConfigured:
         errors = ("model_unavailable",)
-        message = (
-            "模型规划暂不可用。请取消勾选「启用模型规划（实验）」后重新提交。"
-            if body.orchestration == "model_planner" else "文本模式暂不可用，请使用结构化条件。"
-        )
+        message = "Agent 模型暂不可用，请检查模型配置后重试。"
+        await _finish_failed_trace(trace, error_code="model_unavailable", error_message=message)
         raise HTTPException(
             503, message, headers=headers | {"X-LocalLife-Agent-Error": "model_unavailable"},
         ) from None
-    except IntentError:
+    except IntentError as error:
         errors = ("intent_error",)
+        await _finish_failed_trace(trace, error_code="intent_error", error_message=str(error))
         raise HTTPException(502, "本轮需求提取失败，请重试或使用结构化条件。", headers=headers | usage.headers()) from None
     except RunLimitExceeded as error:
         errors = (error.code,)
+        await _finish_failed_trace(trace, error_code=error.code, error_message=error.message)
         raise HTTPException(
             504, error.message,
             headers=headers | usage.headers() | {"X-LocalLife-Agent-Error": error.code},
@@ -167,9 +228,11 @@ async def turn(
     except asyncio.CancelledError:
         status = "cancelled"
         errors = ("cancelled",)
+        await _finish_failed_trace(trace, status="cancelled", error_code="cancelled", error_message="请求已取消。")
         raise
     except Exception:
         errors = ("internal_error",)
+        await _finish_failed_trace(trace, error_code="internal_error", error_message="服务器异常，请提供追踪编号。")
         raise HTTPException(500, "服务器异常，请提供追踪编号。", headers=headers | usage.headers()) from None
     finally:
         current_model_usage.reset(context_token)

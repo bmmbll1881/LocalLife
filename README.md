@@ -6,23 +6,23 @@
 
 [看演示](docs/demo.md#快速预览) · [本地运行](#本地运行) · [验收与复现](#验收与复现)
 
-## 演示结果
+## 能力边界
 
-| 输入或故障 | 可观察结果 |
+| 能力 | 说明 |
 | --- | --- |
-| 两人用餐，人均预算从 100 元降至 50 元 | 保留用餐人数。登记均价 60 元的店退出推荐，缺价商铺仍标为待确认。 |
-| 对 200 元账单试算，并确认优惠适用假设 | 在演示夹具中返回总额 190 元、人均 95 元，同时给出优惠来源和适用条件。 |
-| 规划器返回非法内容或调用失败 | 两种注入故障均采用 Supervisor 的默认专家顺序。在固定夹具、预算和工具下，业务结果与基线一致，会话轮次只保存一次。 |
-
-预算和回退使用本地隔离的 MySQL、Redis 与固定测试资料。[预算报告](reports/demo/budget.json) · [回退报告](reports/demo/planner-fallback.json)
+| 多轮条件合并与预算调整 | 两人用餐，人均预算从 100 元降至 50 元时，保留用餐人数，登记均价 60 元的店退出推荐，缺价商铺仍标为待确认。 |
+| 优惠规则与情景试算 | 对 200 元账单试算并确认适用假设时，在验收夹具中返回总额 190 元、人均 95 元，并给出优惠来源和限制说明。 |
+| 单 Agent 工具调用与校验 | 模型在 LangGraph 单共享上下文循环中选择工具与候选商铺，由服务端验证入参、核对引用并重算金额。 |
 
 ## 调用链
 
 ```mermaid
 flowchart LR
-    U["用户需求或预算调整"] --> S["有界编排（默认单共享上下文循环）"]
-    S --> T["商铺发现 · 口碑取证 · 优惠试算 · 结果校验"]
-    T --> O["带来源的建议"]
+    U["用户需求或预算调整"] --> S["LLM 根据上下文选择工具"]
+    S --> T["商铺检索 · 口碑取证 · 优惠查询与试算"]
+    T --> S
+    S --> V["服务端校验与排序"]
+    V --> O["带来源的建议"]
     S --> M["MySQL 会话与幂等回执"]
     T --> Y["Youju 文档证据（stdio MCP）"]
 ```
@@ -31,7 +31,7 @@ flowchart LR
 
 ## 已实现能力
 
-- **有界编排**。页面和 API 默认走固定控制流的 `pipeline`，依次处理需求、发现商铺、获取口碑、试算优惠并校验结果。六个只读工具共享调用次数和时间预算，多专家模式另受委派次数限制。`supervisor` 与 `model_planner` 可按请求切换，供评测对照。规划器只能决定口碑取证和优惠试算的先后顺序，工具选择、用户条件和最终校验仍由代码控制。
+- **Agent 编排**。支持显式选择 LangGraph **`single_agent`**（单共享上下文并行只读工具循环）或 **`multi_agent`**（总控通过结构化 `delegate(task, tools)` 调度深度上限 1 的并行只读子 Agent，确定性顺序合并）双模式，支持同会话逐轮切换。模型读取本轮条件、脱敏截断后标注 `untrusted=true` 的口碑摘要与优惠规则，参与工具选择、推荐排序（`recommendation_reason`）与可选剔除理由（`excluded_candidates`），再由服务端严格核验商铺归属、引用、券 ID 与整数分费用；全链路已接入独立短事务持久化追踪（`tb_agent_trace` / `tb_agent_trace_step` / `GET /api/agent/traces/{trace_id}`）。
 - **业务出处和权限**。六类只读工具使用调用用户的身份访问业务 API。商铺均价、笔记、优惠与文档各带出处。服务端按商铺和资料权限绑定 Youju 知识库与文档，回查可核对原文和运行记录。知识库拒答、超时或不可用时保留本地笔记。
 - **确定性费用和多轮状态**。费用按整数分计算并标注使用假设。MySQL 持久化会话轮次和幂等回执，支持相同账号继续会话。可选长期记忆按用户隔离，用户可查看、删除及关闭。
 - **工程边界**。探店笔记和文档属于未核验资料。项目提供查询与条件情景计算，任何费用均不包含交易。已有数据库历史交易记录继续保留。
@@ -48,7 +48,7 @@ flowchart LR
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-redis.ps1
 ```
 
-将 Redis 5.0.14.1 Windows 版安装在仓库外，例如与 LocalLife 同级的 `dev-services/redis`。两个 PowerShell 启动脚本按 `-RedisServer` 参数 → 进程环境变量 `LOCALLIFE_REDIS_SERVER` → 同级 `dev-services/redis/redis-server.exe` → PATH 中的 `redis-server.exe` 查找程序。容量检查 `scripts/check_step13_capacity.py` 使用相同的环境变量、同级目录和 PATH 顺序。使用自定义安装路径时，在运行前设置 `$env:LOCALLIFE_REDIS_SERVER = 'C:\Redis\redis-server.exe'`。
+将 Redis 5.0.14.1 Windows 版安装在仓库外，例如与 LocalLife 同级的 `dev-services/redis`。两个 PowerShell 启动脚本按 `-RedisServer` 参数 → 进程环境变量 `LOCALLIFE_REDIS_SERVER` → 同级 `dev-services/redis/redis-server.exe` → PATH 中的 `redis-server.exe` 查找程序。使用自定义安装路径时，在运行前设置 `$env:LOCALLIFE_REDIS_SERVER = 'C:\Redis\redis-server.exe'`。
 
 脚本默认仅监听 `127.0.0.1:56379`，不启用密码与持久化，只用于匹配默认配置的本地开发；已有实例占用端口时直接报错，不停止原进程。保留终端运行，Ctrl+C 停止；它不是 Windows 服务。停止后该实例的登录、缓存及社交索引会丢失，重新启动后按需登录并重建索引；需要密码、持久化或其他绑定配置时使用自行管理的 Redis 实例。脚本不清理已有数据库或 Redis 数据。
 
@@ -69,8 +69,8 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 | `REDIS_PASSWORD` / `REDIS_DATABASE` | 默认无密码 / `0` |
 | `IMAGE_UPLOAD_DIR` | 默认 `frontend/imgs` |
 | `INITIALIZE_REDIS` | 默认 `false`，首次创建 GEO/社交索引时使用；不初始化任何交易数据 |
-| `LOCALLIFE_AGENT_MODEL` | 可选，Agent 模型名。与 API Key 同时配置可启用文本意图解析和实验规划器 |
-| `LOCALLIFE_AGENT_API_KEY` | 可选，Agent 模型密钥；只写入本机 `.env`，不提交仓库 |
+| `LOCALLIFE_AGENT_MODEL` | 默认决策入口所需的模型名，须支持 OpenAI 兼容工具调用 |
+| `LOCALLIFE_AGENT_API_KEY` | 默认决策入口所需的模型密钥；只写入本机 `.env`，不提交仓库 |
 | `LOCALLIFE_AGENT_BASE_URL` | 可选，OpenAI 兼容端点；留空使用客户端默认地址 |
 | `LOCALLIFE_RAG_MCP_COMMAND` / `LOCALLIFE_RAG_MCP_ARGS` / `LOCALLIFE_RAG_MCP_CWD` | 可选，Youju stdio 解释器、JSON 参数数组及工作目录 |
 | `LOCALLIFE_RAG_MCP_ENV` | 可选，JSON 字符串对象，只传给 MCP 子进程。Youju 基址与服务账号密钥由此配置 |
@@ -127,12 +127,12 @@ docker compose --env-file .env.example down
 
 ### Agent 轮次
 
-- `POST /api/agent/turn` 的文本意图解析需要模型。未配置模型时，`text` 和显式选择的 `model_planner` 返回 HTTP 503。意图提取失败返回 HTTP 502。结构化 `conditions` 可通过 `pipeline` 或 `supervisor` 使用。当前 HTTP 入口对商铺分类采用关键词匹配。决策层可注入依赖模型的语义分类器，调用失败且还有时间时回退到关键词匹配。规划输出无效或调用失败且还有时间时，Supervisor 继续按默认顺序执行。
-- 意图解析、记忆读取和决策图共享轮次时间预算。服务自身在意图解析、记忆读取或决策图内耗尽该预算时返回 HTTP 504 和 `X-LocalLife-Agent-Error: timeout`，本轮未保存，服务不续时或降级重跑；决策图在预算内返回有效结果后不再因收尾耗时丢弃。会话锁等待、取消后的资源清理和最终保存可能增加 HTTP 响应时间。页面保留输入，用户可调整后重新提交。网络中断或没有该错误标识的网关 504 可能发生在保存之后，页面保留原幂等键以找回回执。工具调用次数、专家委派次数耗尽或业务工具返回 401/403 时，本轮以失败收口并清空部分建议（HTTP 仍为 200，查看 `decision.status=failed` 与 `errors[].code`；其中工具鉴权失败另附 `X-LocalLife-Agent-Error: auth_error`，页面自动清除登录态并跳回登录页）。
+- `POST /api/agent/turn` 接收结构化 `conditions` 或自然语言 `text`，并**必须**显式传入 `orchestration`（`"single_agent"` 或 `"multi_agent"`，省略返回 HTTP 422；历史 `tb_agent_session` 中的 `"agent"` / `"pipeline"` / `"supervisor"` / `"model_planner"` 记录仍兼容读取）。`single_agent` 在单共享上下文循环内并行执行互不依赖的只读工具（`list_shop_types`、`find_shops`、`get_shop_evidence`、`list_shop_vouchers`、`estimate_shop_expenses`）；`multi_agent` 由总控（Master）仅通过结构化 `delegate(task, tools)` 调度深度上限为 1 的只读子 Agent 并行执行，并按调用顺序确定性合并结果；同一会话相邻轮次允许切换 `orchestration`。工具只接受本轮真实分类与候选商铺 ID，模型默认超时 12 秒并仅对 `429`/瞬态异常做单次退避重试（`429` 退避 1.5 秒），可通过可选环境变量 `LOCALLIFE_AGENT_EXTRA_BODY`（如 `{"enable_thinking":false}`）传递厂商扩展参数。模型结束后由服务端 `verify()` 严格校验；未配置模型或 `LOCALLIFE_AGENT_EXTRA_BODY` 格式非法时返回 HTTP 503，意图提取失败返回 HTTP 502。
+- 意图解析、记忆读取和决策编排共享轮次预算：单轮上限为 `30.0s`、最多 `24` 次业务工具调用、`20` 次模型调用（含 `extract_request`）、`8` 次子任务委派、单子任务超时 `12.0s`、最大并行度 `3`。在意图解析、记忆读取或模型/主流程内耗尽总时间预算时返回 HTTP 504、体部 `traceId` 与响应头 `X-LocalLife-Agent-Error: timeout`（`X-Trace-Id` 同步返回，本轮不提交会话但仍独立持久化失败追踪）；子任务超出 `12.0s` 触发 `subtask_timeout` 并保留其余已完成子任务与可用建议。工具调用次数、模型次数或委派次数耗尽、或业务工具返回 401/403 时，本轮以失败收口并保留已持久化追踪（HTTP 仍为 200，查看 `decision.status=failed` 与 `errors[].code`；其中 401/403 另附 `X-LocalLife-Agent-Error: auth_error`，页面清除登录态并跳回登录页）。模型直接发起不适用于当前条件的内置工具调用或未授权委派时，系统按参数校验、条件不满足（`tool_unavailable_for_conditions`）、深度超限（`delegate_depth_exceeded`）、未知工具（`unknown_tool`）与权限拒绝（`tool_forbidden`）分层拦截并记入追踪。
 - 多轮条件默认保留上一轮非空字段，可通过 `clear_fields` 显式清空 `budget_per_person_fen`、`radius_m`、`location` 或 `bill_amount_fen`；仅重发未变化的 `preference_text` 会保留已有 `search_keyword`。`reset=true` 在同一 `session_id` 上原位清空上下文与轮次记录（页面的「开始新会话」会另起新会话）。`needs_input` 和已提交的 `failed` 轮次计入 `max_turns`，未落库的 504 超时与入口参数/提取失败不计数。
 - `Idempotency-Key` 作用域为 `(user_id, session_id)`，幂等窗口等于会话 TTL。首次请求省略 `session_id` 时，带着服务端返回的派生 `session_id` 重试仍可命中同键回放。已提交的 `failed` 轮次也会写回执，看到 `status=failed` 后需更换幂等键再重跑。`reset` 保留旧幂等回执至单会话保留上限（`max_replays`，默认 100 条），超限淘汰后保留指纹墓碑，相同输入重放返回 409 `idempotency_expired`，输入不同返回 409 `idempotency_conflict`。
 - 调用方同时检查 `decision.status`、`suggestions`、`errors` 与轮次和商铺各自的 `limitations`。`completed` 表示编排已结束。若所有草稿均未通过校验，可以得到 `completed`、空 `suggestions` 和 `verify_failed`。轮次限制说明会给出被移除的建议条数。个别商铺取证失败时，该店建议可保留，但没有对应引用。优惠资料或试算失败时，该店没有费用结论。其他商铺已取得的结果可保留，Youju 不可用时也可保留本地笔记。
-- `decision.tool_calls` 统计本轮开始执行的工具调用（`estimate_expense` 缺少优惠快照时会先经 `list_vouchers` 单独计数并追踪）。逐次查看时用响应的 `X-Trace-Id` 查服务端 `TurnTrace` 日志。日志包含脱敏后的工具名、来源（`source`: `business` 或 `knowledge`）、耗时和错误码，也可能记录被拒绝的调用尝试（如参数校验失败 `invalid_input`）。每个请求最多保留 32 条工具事件，`dropped_tool_events` 给出截断数量。幂等回放沿用原回执的计数，而这次请求的追踪是新记录。
+- `decision.tool_calls` 统计本轮开始执行的有效工具调用；`extract_request`、每次模型调用、每个工具调用、`delegate` 委派、子 Agent 执行、服务端 `verify`/`finalize` 与幂等回放均通过独立短事务持久化写入 `tb_agent_trace` 与 `tb_agent_trace_step`（30 天 TTL，失败遵循 fail-closed 机制并在追踪库写入异常时返回 HTTP 500 `trace_write_failed`）。所有 `/api/agent/*` 成功与错误响应均在响应头附带 `X-Trace-Id`（错误响应同时在 JSON 体返回 `traceId`）。通过 `GET /api/agent/traces/{trace_id}`（校验证书主体与 `auth_epoch` 权限）可按树形父子关联（`children_step_ids`）检索完整步骤、重试次数、token 用量与耗时；未正常闭合的 `started` 状态在读取时安全归类为 `interrupted_or_unknown`（“中断或结果未知”）。单次请求日志事件上限仍为 32 条（`dropped_tool_events` 给出截断数量）；幂等回放保留原业务回执与原 `trace_id`（响应头 `X-Trace-Id` 与回执内 `data.trace_id` 均保持不变），并在同一 trace 内追加一条 `kind=replay` 步骤（`model_calls=0`、`tool_calls=0`、`replayed=true`）。
 - 编排结果的一致性以固定评测夹具、预算、工具和模型行为为前提。更换模型可能改变意图解析或分类，耗尽预算也可能使不同顺序得到不同结果。
 - 会话与记忆管理：`GET /api/agent/sessions` 支持 `cursor` 稳定游标分页（按过期时间倒序与会话 ID 升序），`GET /api/agent/sessions/detail` 仅返回当前最新一轮完整结果（`TurnRecord` 不保存每轮 `memory` 与追踪明细），`DELETE /api/agent/sessions/detail?session_id=...` 可主动删除会话；`DELETE /api/agent/memory` 支持按 `kind` 批量或全量清理记忆。
 
@@ -143,7 +143,7 @@ docker compose --env-file .env.example down
 - 商铺登记均价按业务契约为整数元。附近接口仍要求候选属于所查分类、在半径内且按距离升序返回。响应违约时终止检索，避免用错误数据作预算判断。
 - `GET /api/shop/of/type?typeId=1&x=120&y=30&radius=3000&current=1`：按指定米制半径查询并返回距离。
 - `GET /api/shop/{shop_id}/evidence?current=1`：返回真实探店笔记的摘要、作者、`source.reference`、可查看的来源链接和更新时间。仅 `current=1` 时会合并 Youju 文档知识证据（`knowledge` 字段）。
-- Youju 知识证据边界：`StdioMcpClient` 为进程内串行单例且仅放行 `query_knowledge` 与 `get_query_run`。每家店共 2 次 MCP 调用（`MCP_CALLS_PER_SHOP=2`，包含引用与运行记录核对），在拿到会话队列后共享 `LOCALLIFE_RAG_MCP_TIMEOUT_SECONDS` 超时且受「轮次剩余时间减 5 秒」约束；单次请求超时立即返回 `timeout` 拒绝，不销毁共享子进程。未配置或配置不完整时返回 `knowledge.status="disabled"`（与运行期故障 `status="error"` 区分）。`LOCALLIFE_RAG_MCP_SHOP_SCOPES` 为商铺级公开资料范围，不按用户再隔离；超过 600 字摘录、200 字章节或 20 条引用时保留前限并标注截断。引用字符区间 `start`/`end` 为文档级全局偏移，仅校验 `0 <= start < end`，不要求 `end <= len(text)`。硬约束：探店笔记与知识库摘录正文不进入 `ModelPlanner` 与 `SemanticCategoryMapper` 等模型提示词。
+- Youju 知识证据边界：`StdioMcpClient` 为进程内串行单例且仅放行 `query_knowledge` 与 `get_query_run`。每家店共 2 次 MCP 调用（`MCP_CALLS_PER_SHOP=2`，包含引用与运行记录核对），在拿到会话队列后共享 `LOCALLIFE_RAG_MCP_TIMEOUT_SECONDS` 超时且受「轮次剩余时间减 5 秒」约束；单次请求超时立即返回 `timeout` 拒绝，不销毁共享子进程。未配置或配置不完整时返回 `knowledge.status="disabled"`（与运行期故障 `status="error"` 区分）。`LOCALLIFE_RAG_MCP_SHOP_SCOPES` 为商铺级公开资料范围，不按用户再隔离；超过 600 字摘录、200 字章节或 20 条引用时保留前限并标注截断。引用字符区间 `start`/`end` 为文档级全局偏移，仅校验 `0 <= start < end`，不要求 `end <= len(text)`。入模约束：原始探店笔记与知识库摘录经脚本脱敏过滤（清洗疑似提示词注入片段、单条截断与数量上限裁剪）并显式标注 `untrusted=true` 后才允许进入子/总 Agent 上下文，供模型结合口碑摘要与优惠规则参与推荐排序（`recommendation_reason`）及可选剔除（`excluded_candidates`，被剔除候选仍保留于 `decision.candidates` 并附简短理由）；最终建议、引用、券 ID 与费用仍由服务端 `verify()` 严格校验。
 - 探店内容标为 `untrustedUserContent=true` 和 `merchantVerified=false`，属于用户观点，不是工具指令或商户保证。
 - 不使用页面原有的静态评价、固定榜单或分项评分作为证据；缺少评论时明确提示。
 
@@ -163,7 +163,7 @@ docker compose --env-file .env.example down
 
 确定性公式：`预计费用 = max(原始消费总额 - 单张券抵扣额, 0) + 资料记载的券成本`。假设仅一张券、不叠加、不找零，全部门槛与使用限制均满足；原始消费额来自调用者，不是模型确认的实际消费价格。人均金额向上取整至分，并明确返回舍入方式。若方案更贵，保留负的节省额，不伪造优惠。
 
-Agent 跳过按登记均价已超预算商铺的取券和试算。其余商铺只读取一次优惠页，按当前账单从可参与条件试算的券中选择预计总费用最低的一张。费用相等时优先选有效期明确且处于有效期内的券，再按券 ID 排序。建议的 `voucher_ids` 仅关联可参与条件试算的券，这些券的使用资格仍未核验。过期、未开始和未上架的资料如果由接口返回，可在 `decision.vouchers` 查阅。
+Agent 跳过按登记均价已超预算商铺的取券和试算。每次试算均须在同一任务内先显式调用 `list_vouchers`（或子任务工具 `list_shop_vouchers`）获取本任务优惠快照，取消隐式自动预取；若未获取本任务快照即请求试算，系统拦截返回 `voucher_snapshot_missing` 且不消耗业务 HTTP 与工具预算；并发子任务合并期间若同商铺优惠列表发生变更使先前试算失配，系统清除过期费用结论并记入 `voucher_snapshot_changed`，同时保留合法商铺建议。其余商铺按当前账单从可参与条件试算的券中选择预计总费用最低的一张。费用相等时优先选有效期明确且处于有效期内的券，再按券 ID 排序。建议的 `voucher_ids` 仅关联可参与条件试算的券，这些券的使用资格仍未核验。过期、未开始和未上架的资料如果由接口返回，可在 `decision.vouchers` 查阅。
 
 建议会区分优惠列表为空、取券失败、没有可试算的券和试算失败。试算时资料发生变化会暂缓该店金额结论。结果校验以本轮账单、人数、确认状态和优惠资料重算金额，并检查币种、舍入、来源及必需的限制说明。试算人均费用超过预算时会单独提示，`budget_match` 仍表示基于登记人均价的判断。找到的候选均超预算时，API 和页面会说明为空的原因。
 
@@ -173,14 +173,36 @@ Agent 跳过按登记均价已超预算商铺的取券和试算。其余商铺�
 
 | 证据 | 实际覆盖 |
 | --- | --- |
-| [业务验收](reports/acceptance-results.json) | **111/111**，0 失败，133 条清理记录。真实 MySQL、命名空间隔离的 Windows Redis、FastAPI ASGI。记录时间 `2026-12-02T14:43:09.147476`，报告 LF 归一后 SHA256 为 `bef67e38b0c2815ac0ada964d8b74cba8f41fbedc00a543b8dc0664d42b9f29a`。 |
-| [golden](reports/agent-eval/golden.json) · [safety](reports/agent-eval/safety.json) | 30/30 和 20/20。两种编排的预算、证据、金额、身份隔离和工具权限。仓库门禁见 [Agent 评测工作流](.github/workflows/agent-eval.yml)。 |
-| [topology](reports/agent-eval/topology.json) · [recovery](reports/agent-eval/recovery.json) | 4/4 和 16/16，覆盖专家交接与真实存储上的轮次恢复、幂等回放。 |
-| [规划器 A/B](reports/agent-eval/step11-planner-offline.json) | 44 用例 × 3 次重复、单编排 132 run。稳定通过率同为 1.0，新增场景提升 0.0pp 未达 5pp 门槛（工具调用比 1.0），判定保留确定性编排。离线 B 组使用脚本化模型。 |
-| [本轮预算演示](reports/demo/budget.json) · [规划器回退](reports/demo/planner-fallback.json) | 2026-12-02 本机复跑。隔离 MySQL 与 Redis 上分别验证两种编排的预算调整，另以故障注入验证 TCP HTTP 回退。 |
+| [业务验收](reports/acceptance-results.json) | **111/111**，0 失败，133 条清理记录。真实 MySQL、命名空间隔离的 Windows Redis、FastAPI ASGI。记录时间 `2026-12-02T14:43:09.147476`，报告 LF 归一后 SHA256 为 `bef67e38b0c2815ac0ada964d8b74cba8f41fbedc00a543b8dc0664d42b9f29a`（本轮回归保持原样未修改）。 |
+| [Agent 双模式评测](reports/agent-eval/orchestration-eval.json) | 覆盖 `single_agent` 与 `multi_agent` 6 个标准场景（`simple_nearby` / `multi_shop_voucher_expense` / `missing_input` / `budget_exceeded` / `multi_turn_mode_switch` / `idempotent_replay`），结合隔离 MySQL（含 5 条迁移版本至 `20261203-agent-trace`）与临时无盘 Redis 验证可观测追踪完整性。 |
 | [业务来源冒烟](reports/agent-evidence-smoke.json) | 非空真实探店来源与匿名访问保护。 |
 
-从根目录运行 `uv run --locked pytest tests/agent -q` 可做 Agent 定向回归。执行全量业务验收 `uv run --locked pytest tests -q` 会刷新业务验收报告。演示命令和可展示字段见 [演示手册](docs/demo.md)。
+**`single_agent` vs `multi_agent` 对照评测汇总**：
+
+| 评测模式 | 编排模式 | 通过率 | 时延 (P50 / P95 / Avg) | 模型调用 / 重试 | 工具 / 委派次数 | Tokens (In / Out) | 追踪完整率 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Deterministic (`ScriptedDecisionModel`) | `single_agent` | **6/6 (100%)** | — | — | — | — | **100%** |
+| Deterministic (`ScriptedDecisionModel`) | `multi_agent` | **6/6 (100%)** | — | — | — | — | **100%** |
+| Live (`qwen3.7-flash`, `enable_thinking=false`) | `single_agent` | **6/6 (100%)** | 2361ms / 16843ms / 4841.8ms | 27 / 0 | 24 / 4* | 29848 / 1321 | **100%** |
+| Live (`qwen3.7-flash`, `enable_thinking=false`) | `multi_agent` | **5/6 (83.33%)** | 793ms / 15528ms / 6483.3ms | 33 / 0 | 22 / 17 | 32757 / 2235 | **100%** |
+
+> `*` `single_agent` 组的 `multi_turn_mode_switch` 用例第 2 轮会按协议跨模式切换为 `multi_agent`（因此产生 4 次委派）；Live `multi_agent` 组仅 `multi_shop_voucher_expense` 因模型首轮空返回触发 `model_output_error`（“总控结束本轮前未完成商铺检索”），`rate_limited_cases=0`。
+
+从根目录运行检查与复现命令：
+
+```powershell
+# 离线 Agent 回归 + 启动/静态校验 + 确定性双模式评测
+uv run --locked pytest tests/agent -q --ignore=tests/agent/test_memory.py --ignore=tests/agent/test_mysql_session.py -k "not test_http_evidence_requires_actor_and_shop_scope_and_replay_does_not_rerun_mcp"
+uv run --locked pytest tests/test_start_backend.py tests/test_frontend_basic.py::test_all_pages_have_static_open_graph_metadata -q
+node --check frontend/js/decision.js
+uv run --locked python scripts/eval_orchestration.py --mode deterministic
+
+# 全量（需 MySQL 与 Redis，如未预建表先执行 scripts\upgrade_database.py）
+uv run --locked pytest tests/agent -q
+uv run --locked python scripts/eval_orchestration.py --mode live --output reports/agent-eval/orchestration-eval.json
+```
+
+执行全量业务验收 `uv run --locked pytest tests -q` 会刷新 [reports/acceptance-results.json](reports/acceptance-results.json)。演示说明见 [演示手册](docs/demo.md)。
 
 ## 目录
 

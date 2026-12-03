@@ -17,6 +17,7 @@
     <h1>按预算找店</h1>
     <p v-if="!ready && !error" role="status">正在确认登录状态…</p>
     <p v-if="error" class="notice notice-danger" role="alert">{{ error }}</p>
+    <p v-if="lastErrorTraceId" class="muted">失败追踪编号：<code>{{ lastErrorTraceId }}</code></p>
     <button v-if="!ready && error" class="btn btn-secondary" @click="initialize">重试连接</button>
     <details v-if="ready" class="decision-panel decision-account">
       <summary>会话与长期记忆</summary>
@@ -70,8 +71,13 @@
             <label>搜索半径（米） <input v-model="form.radius" type="number" min="1" max="50000" step="1"></label>
             <label>预计整桌消费（元） <input v-model="form.bill" inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?"></label>
             <label class="decision-check"><input v-model="form.confirmed" type="checkbox"> 按符合优惠规则的情景估算</label>
-            <label class="decision-check"><input v-model="useModelPlanner" type="checkbox"> 启用模型规划（实验）</label>
           </details>
+          <div class="decision-mode-group" role="radiogroup" aria-label="编排模式">
+            <span class="decision-mode-label">编排模式（必选）</span>
+            <label class="decision-check"><input v-model="orchestration" type="radio" name="orchestration" value="single_agent"> Single Agent（单智能体循环）</label>
+            <label class="decision-check"><input v-model="orchestration" type="radio" name="orchestration" value="multi_agent"> Multi Agent（总控并行委派）</label>
+          </div>
+          <p v-if="legacyModeNote" class="muted">{{ legacyModeNote }}</p>
           <p v-if="result" class="muted">清空预算、位置、半径或消费额后提交即可取消对应条件；如需重新开始，请开始新会话。</p>
           <button class="btn btn-primary" type="submit">{{ result ? '提交调整' : '查看建议' }}</button>
         </fieldset>
@@ -83,6 +89,10 @@
         <h2 id="decision-result">{{ result ? '第 ' + result.turn_index + ' 轮建议' : '商铺建议' }}</h2>
         <p v-if="!result">先填写已知条件，缺少的信息会在下一轮询问。</p>
         <template v-else>
+          <p class="decision-meta">
+            <span>模式：{{ orchestrationLabel(result.orchestration) }}</span>
+            <span v-if="result.trace_id"> · 追踪编号：<code>{{ result.trace_id }}</code></span>
+          </p>
           <p v-if="result.conditions.budget_per_person_fen != null">本轮人均预算 {{ yuan(result.conditions.budget_per_person_fen) }}</p>
           <ul v-if="result.memory && result.memory.length" class="decision-notes">
             <li v-for="item in result.memory" :key="item.id">
@@ -101,6 +111,7 @@
             <p>{{ shop.address }}<span v-if="shop.distance_m != null"> · {{ Math.round(shop.distance_m) }} 米</span></p>
             <p>{{ shop.budget_match.reason }}</p>
             <p v-if="shop.budget_match.registered_price_per_person_fen != null">商铺登记人均价 {{ yuan(shop.budget_match.registered_price_per_person_fen) }}</p>
+            <p v-if="shop.recommendation_reason" class="decision-reason">推荐理由：{{ shop.recommendation_reason }}</p>
             <h4>口碑出处</h4>
             <ul v-if="citations(shop).length" class="decision-sources">
               <li v-for="note in citations(shop)" :key="note.source_id">
@@ -134,6 +145,14 @@
             </ul>
             <ul class="decision-notes"><li v-for="note in shop.limitations" :key="note">{{ note }}</li></ul>
           </article>
+          <div v-if="decision.excluded_candidates && decision.excluded_candidates.length" class="decision-excluded">
+            <h4>未优先推荐候选</h4>
+            <ul class="decision-notes">
+              <li v-for="item in decision.excluded_candidates" :key="item.shop_id">
+                <a :href="'/shop-detail.html?id=' + item.shop_id">{{ item.name }}</a>：{{ item.reason }}
+              </li>
+            </ul>
+          </div>
           <ul class="decision-notes"><li v-for="note in limitations" :key="note">{{ note }}</li></ul>
           <ul v-if="decision.errors.length" class="decision-notes"><li v-for="(failure, index) in decision.errors" :key="index">{{ failure.message }}</li></ul>
         </template>

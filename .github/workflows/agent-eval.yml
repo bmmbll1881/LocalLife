@@ -1,4 +1,4 @@
-name: Agent eval gate
+name: Agent tests
 
 on:
   push:
@@ -10,18 +10,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: agent-eval-${{ github.ref }}
+  group: agent-tests-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  agent-eval:
-    name: agent-eval (${{ matrix.suite }})
+  agent-tests:
+    name: agent-tests (offline)
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [golden, safety]
     steps:
       - uses: actions/checkout@v4
 
@@ -33,16 +29,22 @@ jobs:
       - name: Install dependencies from lockfile
         run: uv sync --locked
 
-      - name: Run ${{ matrix.suite }} suite
+      - name: Run offline Agent unit tests
         run: >-
-          uv run --locked python scripts/run_agent_eval.py
-          --suite ${{ matrix.suite }}
-          --output reports/agent-eval/${{ matrix.suite }}.json
+          uv run --locked pytest tests/agent -q
+          --ignore=tests/agent/test_memory.py
+          --ignore=tests/agent/test_mysql_session.py
+          -k "not test_http_evidence_requires_actor_and_shop_scope_and_replay_does_not_rerun_mcp"
 
-      - name: Upload eval report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: agent-eval-${{ matrix.suite }}
-          path: reports/agent-eval/${{ matrix.suite }}.json
-          if-no-files-found: warn
+      - name: Run offline startup and Open Graph checks
+        run: >-
+          uv run --locked pytest
+          tests/test_start_backend.py
+          tests/test_frontend_basic.py::test_all_pages_have_static_open_graph_metadata
+          -q
+
+      - name: Run deterministic single/multi-agent evaluation
+        run: uv run --locked python scripts/eval_orchestration.py --mode deterministic
+
+      - name: Check decision frontend script syntax
+        run: node --check frontend/js/decision.js

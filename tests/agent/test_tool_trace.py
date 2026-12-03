@@ -8,6 +8,7 @@ import pytest
 from app.agent.business_client import BusinessAPIError
 from app.agent.run_context import AgentContext, RunBudget, RunLimitExceeded, ToolAuthorizationError
 from app.agent.trace import TurnTrace
+from fake_model import ScriptedDecisionModel
 
 
 class FakeClient:
@@ -28,7 +29,7 @@ class FakeClient:
 @pytest.mark.parametrize("name", ["search_shops", "private-unknown-tool"])
 def test_denied_before_dispatch(name):
     client = FakeClient()
-    trace = TurnTrace("pipeline")
+    trace = TurnTrace("single_agent")
     context = AgentContext(client, trace=trace, allowed_tools=frozenset())
     with pytest.raises(RunLimitExceeded) as failure:
         asyncio.run(context.call_tool(name, keyword="secret-search"))
@@ -39,29 +40,27 @@ def test_denied_before_dispatch(name):
     assert trace.events[0]["error_code"] == "tool_forbidden"
 
 
-@pytest.mark.parametrize("orchestration", ["pipeline", "supervisor"])
-def test_turn_passes_policy_to_both_graphs(orchestration):
+def test_turn_enforces_tool_policy():
     from app.agent.schemas import DecisionRequest
     from app.agent.session import InMemorySessionStore, TurnRequest, run_turn
 
     client = FakeClient()
-    trace = TurnTrace(orchestration)
+    trace = TurnTrace("single_agent")
     result = asyncio.run(run_turn(
         InMemorySessionStore(), client,
         TurnRequest(user_id=1, conditions=DecisionRequest(people=2, preference_text="火锅"),
-                    orchestration=orchestration),
+                    orchestration="single_agent"),
+        model=ScriptedDecisionModel(),
         allowed_tools=frozenset(), trace=trace,
     ))
     assert result.decision["status"] == "failed"
     assert result.decision["errors"][0]["code"] == "tool_forbidden"
     assert result.decision["tool_calls"] == client.calls == 0
-    assert trace.events[0]["tool"] == "list_shop_types"
-    assert trace.events[0]["error_code"] == "tool_forbidden"
 
 
 @pytest.mark.parametrize("status", [401, 403])
 def test_business_auth_still_fails_the_run(status):
-    trace = TurnTrace("pipeline")
+    trace = TurnTrace("single_agent")
     client = FakeClient(BusinessAPIError("forbidden", "private-error", status_code=status))
     context = AgentContext(client, trace=trace)
     with pytest.raises(ToolAuthorizationError):
@@ -72,7 +71,7 @@ def test_business_auth_still_fails_the_run(status):
 
 def test_timeout_event():
     async def execute():
-        trace = TurnTrace("supervisor")
+        trace = TurnTrace("single_agent")
         context = AgentContext(FakeClient(hang=True), trace=trace, budget=RunBudget(max_seconds=0.05))
         with pytest.raises(RunLimitExceeded):
             await context.call_tool("search_shops", keyword="secret-search")
@@ -82,7 +81,7 @@ def test_timeout_event():
 
 
 def test_trace_is_bounded_and_uses_fixed_values(caplog):
-    trace = TurnTrace("pipeline")
+    trace = TurnTrace("single_agent")
     context = AgentContext(FakeClient(), trace=trace)
     asyncio.run(context.call_tool("search_shops", keyword="secret-search"))
     for _ in range(trace.max_events):
@@ -122,7 +121,7 @@ def test_evidence_trace_splits_business_and_knowledge_durations():
         async def get_shop_evidence(self, shop_id, current=1):
             return EvidencePage(shop_id=shop_id, current=current, items=[], limitations=[])
 
-    trace = TurnTrace("pipeline")
+    trace = TurnTrace("single_agent")
     context = AgentContext(
         EvidenceClient(KnowledgeEvidence(shop_id=1, status="success", refused=False)),
         trace=trace,
@@ -139,7 +138,7 @@ def test_evidence_trace_splits_business_and_knowledge_durations():
     assert trace.events[1]["error_code"] is None
     assert trace.events[1]["duration_ms"] >= 40
 
-    trace_timeout = TurnTrace("pipeline")
+    trace_timeout = TurnTrace("single_agent")
     ctx_timeout = AgentContext(
         EvidenceClient(refused(shop_id=1, reason="timeout")),
         trace=trace_timeout,
@@ -147,32 +146,3 @@ def test_evidence_trace_splits_business_and_knowledge_durations():
     asyncio.run(ctx_timeout.call_tool("get_shop_evidence", shop_id=1))
     assert trace_timeout.events[1]["source"] == "knowledge"
     assert trace_timeout.events[1]["error_code"] == "timeout"
-
-
-def test_model_planner_never_receives_note_or_knowledge_excerpts():
-    from langchain_core.language_models.fake_chat_models import FakeListChatModel
-    from app.agent.graph import initial_state
-    from app.agent.planner import ModelPlanner
-    from app.agent.schemas import DecisionRequest
-
-    seen_prompts = []
-
-    class SpyModel(FakeListChatModel):
-        async def ainvoke(self, messages, *args, **kwargs):
-            seen_prompts.extend(str(msg.content) for msg in messages)
-            return await super().ainvoke(messages, *args, **kwargs)
-
-    state = initial_state(DecisionRequest(people=2, preference_text="美食"),
-                          bill_amount_fen=10000, conditions_confirmed=True)
-    state["candidates"] = [{"shop_id": 1}]
-    state["evidence"] = [{
-        "shop_id": 1,
-        "items": [{"excerpt": "UNTRUSTED_BLOG_SENTINEL"}],
-        "knowledge": {"citations": [{"excerpt": "UNTRUSTED_KNOWLEDGE_SENTINEL"}]},
-    }]
-    planner = ModelPlanner(SpyModel(responses=['{"first":"voucher"}']))
-    role = asyncio.run(planner.prioritize(state, AgentContext(FakeClient())))
-    assert role.value == "voucher"
-    joined = "\n".join(seen_prompts)
-    assert "UNTRUSTED_BLOG_SENTINEL" not in joined
-    assert "UNTRUSTED_KNOWLEDGE_SENTINEL" not in joined

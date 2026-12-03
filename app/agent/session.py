@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Iterable
+import inspect
 import time
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field, replace
@@ -14,16 +15,15 @@ from langchain_core.language_models import BaseChatModel
 from pydantic import Field, model_validator
 
 from app.agent.business_client import BusinessAPIClient
-from app.agent.category_mapper import SemanticCategoryMapper
-from app.agent.graph import run_decision
 from app.agent.intent import MAX_TEXT, extract_request
 from app.agent.llm import ModelNotConfigured
 from app.agent.memory import Episode, MemoryUse, apply_memory
-from app.agent.planner import ModelPlanner
-from app.agent.run_context import RunBudget, RunLimitExceeded
+from app.agent.multi_agent import run_multi_agent
+from app.agent.run_context import AgentContext, RunBudget, RunLimitExceeded
 from app.agent.schemas import AgentModel, DecisionRequest
-from app.agent.supervisor import Supervisor, run_supervisor
+from app.agent.tool_agent import run_tool_agent
 from app.agent.trace import READ_ONLY_TOOLS, TurnTrace
+from app.agent.trace_store import TraceWriteError
 
 
 Longitude = Annotated[float, Field(strict=True, ge=-180, le=180)]
@@ -34,7 +34,10 @@ def _bill_field():
     return Field(default=None, strict=True, ge=0, le=1_000_000_000)
 
 
-Orchestration = Literal["pipeline", "supervisor", "model_planner"]
+Orchestration = Literal["single_agent", "multi_agent"]
+StoredOrchestration = Literal[
+    "single_agent", "multi_agent", "agent", "pipeline", "supervisor", "model_planner"
+]
 ClearableField = Literal["budget_per_person_fen", "radius_m", "location", "bill_amount_fen"]
 
 
@@ -51,7 +54,7 @@ class TurnInput(AgentModel):
         exclude_if=lambda value: not value,
     )
     reset: bool = False
-    orchestration: Orchestration = "pipeline"
+    orchestration: Orchestration
     bill_amount_fen: int | None = _bill_field()
     conditions_confirmed: bool | None = Field(default=None, strict=True)
     memory_enabled: bool | None = Field(default=None, strict=True, exclude_if=lambda value: value is None)
@@ -98,7 +101,8 @@ class TurnRecord(AgentModel):
     conditions: DecisionRequest = Field(description="本轮合并后的显式条件，不含长期记忆补入值")
     bill_amount_fen: int | None = _bill_field()
     conditions_confirmed: bool = False
-    orchestration: Orchestration
+    orchestration: StoredOrchestration
+    trace_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     status: Literal["needs_input", "completed", "failed"]
     missing: list[str] = Field(default_factory=list)
     question: str | None = None
@@ -129,7 +133,8 @@ class TurnResult(AgentModel):
     conditions: DecisionRequest = Field(description="本轮实际用于决策的条件，可含长期记忆补入值")
     bill_amount_fen: int | None = _bill_field()
     conditions_confirmed: bool
-    orchestration: Orchestration
+    orchestration: StoredOrchestration
+    trace_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     decision: dict[str, Any]
     memory: list[MemoryUse] = Field(default_factory=list, exclude_if=lambda value: not value)
     explicit_conditions: DecisionRequest | None = Field(
@@ -153,19 +158,12 @@ class TurnKey:
         digest = sha256(key.encode("utf-8")).hexdigest()
         fingerprint = sha256(request.model_dump_json().encode("utf-8")).hexdigest()
         derived = derived_session_id(request.user_id, digest)
-        accepted = {fingerprint}
-        if request.session_id is None:
-            accepted.add(
-                sha256(
-                    request.model_copy(update={"session_id": derived}).model_dump_json().encode("utf-8")
-                ).hexdigest()
-            )
-        elif request.session_id == derived:
-            accepted.add(
-                sha256(
-                    request.model_copy(update={"session_id": None}).model_dump_json().encode("utf-8")
-                ).hexdigest()
-            )
+        session_ids = {None, derived} if request.session_id in (None, derived) else {request.session_id}
+        accepted = {
+            sha256(request.model_copy(update={"session_id": session_id})
+                   .model_dump_json().encode("utf-8")).hexdigest()
+            for session_id in session_ids
+        }
         return cls(digest, fingerprint, frozenset(accepted))
 
     def check(self, fingerprint: str):
@@ -366,6 +364,17 @@ def _remaining(budget: RunBudget, started: float) -> float:
     return value
 
 
+def _call_optional_kwargs(fn, optional: dict[str, Any]):
+    try:
+        params = inspect.signature(fn).parameters
+        accepts_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    except (TypeError, ValueError):
+        return {}
+    if accepts_varkw:
+        return optional
+    return {k: v for k, v in optional.items() if k in params}
+
+
 async def run_turn(
     store: SessionStore,
     client: BusinessAPIClient,
@@ -373,8 +382,6 @@ async def run_turn(
     *,
     model: BaseChatModel | None = None,
     budget: RunBudget | None = None,
-    category_mapper: SemanticCategoryMapper | None = None,
-    supervisor: Supervisor | None = None,
     allowed_tools: frozenset[str] = READ_ONLY_TOOLS,
     trace: TurnTrace | None = None,
     idempotency_key: str | None = None,
@@ -390,30 +397,100 @@ async def run_turn(
     session_id = request.session_id
     if session_id is None:
         session_id = derived_session_id(request.user_id, key.digest) if key is not None else uuid4().hex
+    if trace is not None:
+        trace.bind_context(session_id=session_id)
     async with store.acquire(request.user_id, session_id, auth_epoch=auth_epoch) as session:
         if key is not None:
             replay = await session.replay(key)
             if replay is not None:
+                if trace is not None and replay.trace_id:
+                    await trace.record_replay(replay.trace_id, session_id=session_id)
                 return replay
         if not request.reset and len(session.state.turns) >= store.max_turns:
             raise SessionLimitExceeded("max_turns_exceeded", "会话轮次已达上限。")
-        if request.orchestration == "model_planner" and model is None:
+        if model is None:
             raise ModelNotConfigured("请配置 Agent 模型。")
+        if trace is not None:
+            await trace.ensure_started(session_id=session_id)
         started = time.monotonic()
+        agent_id = "master" if request.orchestration == "multi_agent" else "single_agent"
+        turn_context = AgentContext(
+            client,
+            budget=budget,
+            allowed_tools=allowed_tools,
+            trace=trace,
+            agent_id=agent_id,
+        )
         update = DecisionRequest()
         if request.text is not None:
-            if model is None:
-                raise ModelNotConfigured("请配置 Agent 模型。")
+            turn_context.consume_model_call()
+            intent_step_id: str | None = None
+            intent_stats: dict[str, Any] = {}
+            if trace is not None:
+                intent_step_id = await trace.start_step(
+                    kind="model_call",
+                    agent_id="intent_extractor",
+                    name="extract_request",
+                    input_data={"text_len": len(request.text), "has_location": request.location is not None},
+                )
             try:
+                extract_kwargs = _call_optional_kwargs(
+                    extract_request,
+                    {
+                        "location": request.location,
+                        "remaining": turn_context.check_time,
+                        "stats": intent_stats,
+                    },
+                )
                 update = await asyncio.wait_for(
-                    extract_request(request.text, model=model,
-                                    location=request.location),
-                    timeout=_remaining(budget, started),
+                    extract_request(
+                        request.text,
+                        model=model,
+                        **extract_kwargs,
+                    ),
+                    timeout=turn_context.check_time(),
                 )
             except TimeoutError as error:
-                raise RunLimitExceeded(
-                    "timeout", "本轮运行时间已达上限。"
-                ) from error
+                if intent_step_id is not None and trace is not None:
+                    await trace.finish_step(
+                        intent_step_id,
+                        status="timed_out",
+                        attempt=intent_stats.get("attempts", 1),
+                        retries=intent_stats.get("retries", 0),
+                        error_code="timeout",
+                        error_message="需求提取超时。",
+                        duration_ms=intent_stats.get("duration_ms"),
+                    )
+                raise RunLimitExceeded("timeout", "本轮运行时间已达上限。") from error
+            except TraceWriteError:
+                raise
+            except Exception as error:
+                if intent_step_id is not None and trace is not None:
+                    await trace.finish_step(
+                        intent_step_id,
+                        status="failed",
+                        attempt=intent_stats.get("attempts", 1),
+                        retries=intent_stats.get("retries", 0),
+                        error_code="intent_error",
+                        error_message=str(error),
+                        duration_ms=intent_stats.get("duration_ms"),
+                    )
+                raise
+            else:
+                if intent_step_id is not None and trace is not None:
+                    await trace.finish_step(
+                        intent_step_id,
+                        status="completed",
+                        attempt=intent_stats.get("attempts", 1),
+                        retries=intent_stats.get("retries", 0),
+                        output_data=update.model_dump(mode="json", exclude_none=True),
+                        duration_ms=intent_stats.get("duration_ms"),
+                        metrics={
+                            "input_tokens": intent_stats.get("input_tokens"),
+                            "output_tokens": intent_stats.get("output_tokens"),
+                            "model_name": intent_stats.get("model_name"),
+                        },
+                    )
         elif request.conditions is not None:
             update = request.conditions
 
@@ -473,88 +550,145 @@ async def run_turn(
         if changed and request.conditions_confirmed is not True:
             next_confirmed = False
 
-        graph_budget = replace(
-            budget, max_seconds=_remaining(budget, started)
+        runner = run_multi_agent if request.orchestration == "multi_agent" else run_tool_agent
+        runner_kwargs = _call_optional_kwargs(
+            runner,
+            {
+                "model": model,
+                "bill_amount_fen": next_bill,
+                "budget": turn_context.budget,
+                "conditions_confirmed": next_confirmed,
+                "allowed_tools": allowed_tools,
+                "trace": trace,
+                "context": turn_context,
+            },
         )
-        if request.orchestration in ("supervisor", "model_planner"):
-            planner = ModelPlanner(model) if request.orchestration == "model_planner" and model is not None else None
-            decision = await run_supervisor(
-                client, next_conditions,
-                bill_amount_fen=next_bill,
-                budget=graph_budget,
-                conditions_confirmed=next_confirmed,
-                category_mapper=category_mapper,
-                supervisor=supervisor,
-                planner=planner,
-                allowed_tools=allowed_tools,
-                trace=trace,
+        try:
+            decision = await runner(
+                client,
+                next_conditions,
+                **runner_kwargs,
             )
-        else:
-            decision = await run_decision(
-                client, next_conditions,
-                bill_amount_fen=next_bill,
-                budget=graph_budget,
-                conditions_confirmed=next_confirmed,
-                category_mapper=category_mapper,
-                allowed_tools=allowed_tools,
-                trace=trace,
-            )
-        status = decision.get("status")
-        if status == "failed":
-            for error in decision.get("errors", []):
-                if error["code"] == "timeout":
-                    raise RunLimitExceeded("timeout", error["message"])
-        if status not in {"needs_input", "completed", "failed"}:
-            raise ValueError("决策图返回未知状态")
-        if turn_limitations:
-            decision = decision | {
-                "limitations": list(dict.fromkeys([*decision.get("limitations", []), *turn_limitations]))
-            }
+            status = decision.get("status")
+            if status == "failed":
+                for error in decision.get("errors", []):
+                    if error["code"] == "timeout":
+                        raise RunLimitExceeded("timeout", error["message"])
+            if status not in {"needs_input", "completed", "failed"}:
+                raise ValueError("决策图返回未知状态")
+            if turn_limitations:
+                decision = decision | {
+                    "limitations": list(dict.fromkeys([*decision.get("limitations", []), *turn_limitations]))
+                }
 
-        now = datetime.now(timezone.utc)
-        index = 1 if request.reset else len(session.state.turns) + 1
-        record = TurnRecord(
-            turn_index=index, user_text=request.text,
-            conditions=explicit_conditions.model_copy(deep=True),
-            bill_amount_fen=next_bill,
-            conditions_confirmed=next_confirmed,
-            orchestration=request.orchestration,
-            status=status,
-            missing=decision.get("missing", []),
-            question=decision.get("question"),
-            suggestion_count=len(decision.get("suggestions", [])),
-            error_count=len(decision.get("errors", [])),
-            created_at=now,
-        )
-        new_turns = [record] if request.reset else [*session.state.turns, record]
-        result = TurnResult(
-            session_id=session_id, turn_index=index,
-            conditions=next_conditions.model_copy(deep=True),
-            bill_amount_fen=next_bill,
-            conditions_confirmed=next_confirmed,
-            orchestration=request.orchestration,
-            decision=decision,
-            memory=memory_uses,
-            explicit_conditions=explicit_conditions if next_conditions != explicit_conditions else None,
-        )
-        next_state = session.state.model_copy(update={
-            "conditions": explicit_conditions.model_copy(deep=True),
-            "bill_amount_fen": next_bill,
-            "conditions_confirmed": next_confirmed,
-            "confirmed_conditions_fingerprint": confirmed_fingerprint if next_confirmed else None,
-            "turns": new_turns,
-            "updated_at": now,
-        })
-        episode = None
-        if (
-            memory_reader is not None
-            and not memory_read_failed
-            and status == "completed"
-            and next_conditions == explicit_conditions
-        ):
-            episode = Episode.from_conditions(explicit_conditions, base, record.suggestion_count)
-        if episode is None:
-            await session.commit(next_state, result, key, reset=request.reset)
-        else:
-            await session.commit(next_state, result, key, reset=request.reset, episode=episode)
-        return result
+            now = datetime.now(timezone.utc)
+            index = 1 if request.reset else len(session.state.turns) + 1
+            trace_id = trace.trace_id if trace is not None else None
+            record = TurnRecord(
+                turn_index=index, user_text=request.text,
+                conditions=explicit_conditions.model_copy(deep=True),
+                bill_amount_fen=next_bill,
+                conditions_confirmed=next_confirmed,
+                orchestration=request.orchestration,
+                trace_id=trace_id,
+                status=status,
+                missing=decision.get("missing", []),
+                question=decision.get("question"),
+                suggestion_count=len(decision.get("suggestions", [])),
+                error_count=len(decision.get("errors", [])),
+                created_at=now,
+            )
+            new_turns = [record] if request.reset else [*session.state.turns, record]
+            result = TurnResult(
+                session_id=session_id, turn_index=index,
+                conditions=next_conditions.model_copy(deep=True),
+                bill_amount_fen=next_bill,
+                conditions_confirmed=next_confirmed,
+                orchestration=request.orchestration,
+                trace_id=trace_id,
+                decision=decision,
+                memory=memory_uses,
+                explicit_conditions=explicit_conditions if next_conditions != explicit_conditions else None,
+            )
+            next_state = session.state.model_copy(update={
+                "conditions": explicit_conditions.model_copy(deep=True),
+                "bill_amount_fen": next_bill,
+                "conditions_confirmed": next_confirmed,
+                "confirmed_conditions_fingerprint": confirmed_fingerprint if next_confirmed else None,
+                "turns": new_turns,
+                "updated_at": now,
+            })
+            episode = None
+            if (
+                memory_reader is not None
+                and not memory_read_failed
+                and status == "completed"
+                and next_conditions == explicit_conditions
+            ):
+                episode = Episode.from_conditions(explicit_conditions, base, record.suggestion_count)
+            if episode is None:
+                await session.commit(next_state, result, key, reset=request.reset)
+            else:
+                await session.commit(next_state, result, key, reset=request.reset, episode=episode)
+            if trace is not None:
+                dec_errors = decision.get("errors", [])
+                err_code = dec_errors[0].get("code") if status == "failed" and dec_errors else None
+                err_msg = dec_errors[0].get("message") if status == "failed" and dec_errors else None
+                await trace.finish_persistent(
+                    status=status,
+                    session_id=session_id,
+                    error_code=err_code,
+                    error_message=err_msg,
+                    summary={
+                        "turn_index": index,
+                        "suggestion_count": record.suggestion_count,
+                        "error_count": record.error_count,
+                        "tool_calls": decision.get("tool_calls"),
+                        "model_calls": turn_context.model_calls,
+                        "delegates": turn_context.delegates,
+                    },
+                )
+            return result
+        except TraceWriteError:
+            raise
+        except RunLimitExceeded as error:
+            if trace is not None:
+                try:
+                    await trace.finish_persistent(
+                        status="timed_out" if error.code == "timeout" else "failed",
+                        session_id=session_id,
+                        error_code=error.code,
+                        error_message=error.message,
+                        summary={
+                            "tool_calls": turn_context.tool_calls,
+                            "model_calls": turn_context.model_calls,
+                            "delegates": turn_context.delegates,
+                        },
+                    )
+                except TraceWriteError:
+                    pass
+            raise
+        except asyncio.CancelledError:
+            if trace is not None:
+                try:
+                    await trace.finish_persistent(
+                        status="cancelled",
+                        session_id=session_id,
+                        error_code="cancelled",
+                        error_message="请求已取消。",
+                    )
+                except (asyncio.CancelledError, TraceWriteError):
+                    pass
+            raise
+        except Exception as error:
+            if trace is not None:
+                try:
+                    await trace.finish_persistent(
+                        status="failed",
+                        session_id=session_id,
+                        error_code=getattr(error, "code", "internal_error"),
+                        error_message=str(error),
+                    )
+                except TraceWriteError:
+                    pass
+            raise

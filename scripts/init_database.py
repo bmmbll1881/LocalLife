@@ -49,7 +49,13 @@ def main():
                         connection.exec_driver_sql(
                             "UPDATE tb_agent_storage SET epoch=epoch+1, resetting=1 WHERE id=1"
                         )
-                    for table in ("tb_agent_memory", "tb_agent_turn", "tb_agent_session"):
+                    for table in (
+                        "tb_agent_trace_step",
+                        "tb_agent_trace",
+                        "tb_agent_memory",
+                        "tb_agent_turn",
+                        "tb_agent_session",
+                    ):
                         if table in existing:
                             connection.exec_driver_sql(f"DELETE FROM `{table}`")
                     connection.commit()

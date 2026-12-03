@@ -57,6 +57,7 @@ async function decisionRequest(path, options = {}, timeout = 35000) {
     if (!response.ok || !payload?.success) {
       const message = payload?.errorMsg || "服务暂时不可用，请重试。";
       const code = response.headers.get("X-LocalLife-Agent-Error");
+      const traceId = payload?.traceId || response.headers.get("X-Trace-Id") || "";
       const budgetTimeout = response.status === 504 && code === "timeout";
       let guidance = "";
       if (code === "max_turns_exceeded") guidance = "请开始新会话。";
@@ -68,6 +69,7 @@ async function decisionRequest(path, options = {}, timeout = 35000) {
       const error = new Error(guidance ? `${message} ${guidance}` : message);
       error.status = response.status;
       error.code = code;
+      error.traceId = traceId;
       error.budgetTimeout = budgetTimeout;
       throw error;
     }
@@ -91,8 +93,10 @@ new Vue({
     error: "",
     result: null,
     pending: null,
-    useModelPlanner: false,
     useMemory: false,
+    orchestration: "",
+    legacyModeNote: "",
+    lastErrorTraceId: "",
     accountBusy: false,
     accountNotice: "",
     accountError: "",
@@ -105,7 +109,7 @@ new Vue({
   },
   computed: {
     decision() { return this.result?.decision; },
-    limitations() { return [...new Set(this.decision.limitations)]; },
+    limitations() { return [...new Set(this.decision?.limitations || [])]; },
     allCandidatesOverBudget() {
       const candidates = this.decision?.candidates;
       return Boolean(candidates?.length) &&
@@ -150,6 +154,13 @@ new Vue({
             ? null : cached.pending;
           this.exhausted = !expired && cached.exhausted === true;
           this.form = { ...editable(this.result), ...this.pending?.form };
+          const pendingMode = this.pending?.body?.orchestration;
+          if (pendingMode === "single_agent" || pendingMode === "multi_agent") {
+            this.orchestration = pendingMode;
+            this.legacyModeNote = "";
+          } else {
+            this.syncOrchestration(this.result);
+          }
           if (this.pending) this.error = "上次提交的结果待确认，可以重试本轮。";
           if (this.exhausted) this.error = "会话轮次已达上限，请开始新会话。";
         } else {
@@ -167,6 +178,24 @@ new Vue({
     },
     yuan(cents) { return `¥${(cents / 100).toFixed(2)}`; },
     dateTime(value) { return new Date(value).toLocaleString("zh-CN"); },
+    orchestrationLabel(mode) {
+      return {
+        single_agent: "Single Agent（单智能体）",
+        multi_agent: "Multi Agent（多智能体协同）",
+      }[mode] || mode || "未知";
+    },
+    syncOrchestration(result) {
+      const mode = result?.orchestration;
+      if (mode === "single_agent" || mode === "multi_agent") {
+        this.orchestration = mode;
+        this.legacyModeNote = "";
+      } else if (mode) {
+        this.orchestration = "";
+        this.legacyModeNote = `历史会话使用了旧版编排模式（${mode}），继续提交新轮次前请重新选择 Single Agent 或 Multi Agent。`;
+      } else {
+        this.legacyModeNote = "";
+      }
+    },
     async accountAction(action) {
       if (this.accountBusy || this.busy) return;
       this.accountError = "";
@@ -205,6 +234,8 @@ new Vue({
         const { result, conditions, turn_limit: turnLimit } = await decisionRequest(`/api/agent/sessions/detail?session_id=${encodeURIComponent(sessionId)}`);
         this.result = result;
         this.form = editable({ ...result, explicit_conditions: conditions });
+        this.syncOrchestration(result);
+        this.lastErrorTraceId = "";
         this.exhausted = result.turn_index >= turnLimit;
         this.error = "";
         this.save();
@@ -223,6 +254,9 @@ new Vue({
           this.pending = null;
           this.exhausted = false;
           this.error = "";
+          this.lastErrorTraceId = "";
+          this.orchestration = "";
+          this.legacyModeNote = "";
           this.form = editable(null);
           sessionStorage.removeItem(decisionStorage);
         }
@@ -298,13 +332,20 @@ new Vue({
       this.pending = null;
       this.exhausted = false;
       this.error = "";
+      this.lastErrorTraceId = "";
+      this.orchestration = "";
+      this.legacyModeNote = "";
       this.form = editable(null);
       sessionStorage.removeItem(decisionStorage);
     },
     submit() {
       if (this.busy || this.accountBusy || this.pending || this.exhausted) return;
       this.error = "";
+      this.lastErrorTraceId = "";
       try {
+        if (this.orchestration !== "single_agent" && this.orchestration !== "multi_agent") {
+          throw new Error("提交前请先选择编排模式：Single Agent 或 Multi Agent。");
+        }
         const { preference, people, budget, longitude, latitude, radius, bill, confirmed } = this.form;
         if ((longitude === "") !== (latitude === "")) throw new Error("请一起填写经度和纬度。");
         const conditions = Object.fromEntries(Object.entries({
@@ -317,7 +358,7 @@ new Vue({
         }).filter(([, value]) => value !== null));
         const body = {
           conditions, conditions_confirmed: confirmed,
-          orchestration: this.useModelPlanner ? "model_planner" : "pipeline",
+          orchestration: this.orchestration,
         };
         const previous = this.result?.explicit_conditions || this.result?.conditions || null;
         if (previous) {
@@ -366,7 +407,9 @@ new Vue({
         }
         this.result = result;
         this.pending = null;
+        this.lastErrorTraceId = "";
         this.form = editable(this.result);
+        this.syncOrchestration(this.result);
         this.save();
       } catch (error) {
         if (error.budgetTimeout || error.status === 422 ||
@@ -375,6 +418,7 @@ new Vue({
           this.exhausted = error.code === "max_turns_exceeded";
           this.save();
         }
+        this.lastErrorTraceId = error.traceId || "";
         this.error = error.message;
       } finally {
         this.busy = false;

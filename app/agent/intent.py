@@ -192,7 +192,14 @@ def _validate_grounding(field: str, value: int | None, fragment: str | None, tex
         raise IntentError(error)
 
 
-async def extract_request(text, *, model, location=None) -> DecisionRequest:
+async def extract_request(
+    text,
+    *,
+    model,
+    location=None,
+    remaining=None,
+    stats: dict | None = None,
+) -> DecisionRequest:
     if not text.strip():
         raise ValueError("用户文本不能为空。")
     if len(text) > MAX_TEXT:
@@ -206,11 +213,17 @@ async def extract_request(text, *, model, location=None) -> DecisionRequest:
 
     try:
         extracted = await complete_json(
-            model, system=SYSTEM, user=json.dumps(user, ensure_ascii=False),
+            model,
+            system=SYSTEM,
+            user=json.dumps(user, ensure_ascii=False),
             schema=ExtractedRequest,
+            remaining=remaining,
+            stats=stats,
         )
     except ModelOutputError as error:
         raise IntentError(str(error)) from error
+    except TimeoutError:
+        raise
     except Exception as error:
         raise IntentError("模型调用失败。") from error
 

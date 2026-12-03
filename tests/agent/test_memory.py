@@ -3,10 +3,13 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
+from tests.agent.fake_model import ScriptedDecisionModel
+
 
 def _turn(ctx, actor, conditions, **body):
+    ctx.app.state.agent_model = ScriptedDecisionModel()
     return ctx.data("POST", "/agent/turn", actor,
-                    json={"conditions": conditions, "orchestration": "supervisor", **body})
+                    json={"conditions": conditions, "orchestration": "single_agent", **body})
 
 
 def _memories(ctx, actor):
@@ -47,9 +50,10 @@ def test_episode_idempotency_source_and_expiry_exclude_future_recall(ctx):
     other = ctx.register()
     shop = ctx.shop(actor, name="美食小馆")
     ctx.blog(actor, shop, content="UNVERIFIED_CLAIM")
-    seed = {"orchestration": "supervisor", "conditions": {"people": 2, "preference_text": "美食",
-                                                           "budget_per_person_fen": 6000}, "memory_enabled": True}
+    seed = {"orchestration": "single_agent", "conditions": {"people": 2, "preference_text": "美食",
+                                                      "budget_per_person_fen": 6000}, "memory_enabled": True}
     headers = {"Idempotency-Key": "remember-one"}
+    ctx.app.state.agent_model = ScriptedDecisionModel()
     first = ctx.data("POST", "/agent/turn", actor, json=seed, headers=headers)
     assert ctx.data("POST", "/agent/turn", actor, json=seed, headers=headers) == first
     assert ctx.request("POST", "/agent/turn", actor, json=seed | {"memory_enabled": False}, headers=headers).status_code == 409
@@ -88,7 +92,8 @@ def test_episode_write_failure_rolls_back_turn_and_receipt(ctx, monkeypatch):
 
     actor = ctx.register()
     ctx.shop(actor, name="美食小馆")
-    body = {"orchestration": "supervisor", "conditions": {"people": 2, "preference_text": "美食"},
+    ctx.app.state.agent_model = ScriptedDecisionModel()
+    body = {"orchestration": "single_agent", "conditions": {"people": 2, "preference_text": "美食"},
             "memory_enabled": True}
     headers = {"Idempotency-Key": "memory-atomic"}
 
@@ -136,7 +141,7 @@ def test_deleted_memory_clears_prior_confirmation_and_rejects_inflight_recall(ct
     first = _turn(ctx, actor, conditions, memory_enabled=True, conditions_confirmed=True, bill_amount_fen=12000)
     assert first["conditions_confirmed"] is True
     assert first["memory"][0]["id"] == profile["id"]
-    original = session.run_supervisor
+    original = session.run_tool_agent
     entered, release = Event(), Event()
 
     async def hold(*args, **kwargs):
@@ -146,10 +151,10 @@ def test_deleted_memory_clears_prior_confirmation_and_rejects_inflight_recall(ct
         return await original(*args, **kwargs)
 
     body = {"session_id": first["session_id"], "conditions": conditions,
-            "orchestration": "supervisor", "memory_enabled": True}
+            "orchestration": "single_agent", "memory_enabled": True}
     headers = {"Idempotency-Key": "delete-race"}
     with monkeypatch.context() as isolated, ThreadPoolExecutor(max_workers=1) as executor:
-        isolated.setattr(session, "run_supervisor", hold)
+        isolated.setattr(session, "run_tool_agent", hold)
         task = executor.submit(ctx.request, "POST", "/agent/turn", actor, json=body, headers=headers)
         try:
             assert entered.wait(5)
@@ -211,7 +216,7 @@ def test_delete_session_and_clear_memory(ctx, monkeypatch):
     assert ctx.request("DELETE", "/agent/sessions/detail", actor, params={"session_id": "case/A?"}).status_code == 404
     assert [item["session_id"] for item in ctx.data("GET", "/agent/sessions", actor)["items"]] == ["keep-me"]
 
-    original = session.run_supervisor
+    original = session.run_tool_agent
     entered, release = Event(), Event()
 
     async def hold(*args, **kwargs):
@@ -221,10 +226,10 @@ def test_delete_session_and_clear_memory(ctx, monkeypatch):
         return await original(*args, **kwargs)
 
     with monkeypatch.context() as isolated, ThreadPoolExecutor(max_workers=1) as executor:
-        isolated.setattr(session, "run_supervisor", hold)
+        isolated.setattr(session, "run_tool_agent", hold)
         task = executor.submit(
             ctx.request, "POST", "/agent/turn", actor,
-            json={"session_id": "keep-me", "orchestration": "supervisor", "conditions": {"people": 4}},
+            json={"session_id": "keep-me", "orchestration": "single_agent", "conditions": {"people": 4}},
         )
         try:
             assert entered.wait(5)

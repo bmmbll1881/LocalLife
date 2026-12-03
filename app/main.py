@@ -1,5 +1,6 @@
 from contextlib import AsyncExitStack, asynccontextmanager
 import logging
+from uuid import uuid4
 
 import httpx2
 from fastapi import FastAPI, HTTPException, Request
@@ -10,6 +11,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.agent.knowledge import service_from_settings
 from app.agent.llm import ModelNotConfigured, build_chat_model, count_model_attempt
+from app.agent.trace import TRACE_HEADER
 from app.agent_api import router as agent_router
 from app.api import router
 from app.config import ROOT, settings
@@ -29,6 +31,7 @@ async def lifespan(app):
         await run_in_threadpool(svc.start)
         async with AsyncExitStack() as stack:
             app.state.agent_sessions = svc.agent_sessions
+            app.state.agent_traces = getattr(svc, "agent_traces", None)
             app.state.agent_knowledge = service_from_settings(settings)
             stack.push_async_callback(app.state.agent_knowledge.close)
             async def agent_business_app(scope, receive, send):
@@ -60,6 +63,23 @@ app = FastAPI(title="LocalLife", version="1.0.0", lifespan=lifespan,
               description="LocalLife 本地生活平台 API")
 
 
+def _agent_error_response(
+    request: Request,
+    payload: dict,
+    *,
+    status_code: int,
+    headers: dict[str, str] | None = None,
+) -> JSONResponse:
+    out_headers = dict(headers) if headers else {}
+    if request.url.path.startswith("/api/agent"):
+        trace_id = out_headers.get(TRACE_HEADER) or out_headers.get(TRACE_HEADER.lower())
+        if not trace_id:
+            trace_id = uuid4().hex
+            out_headers[TRACE_HEADER] = trace_id
+        payload = {**payload, "traceId": trace_id}
+    return JSONResponse(payload, status_code=status_code, headers=out_headers or None)
+
+
 @app.exception_handler(BusinessError)
 async def business_error(request: Request, error: BusinessError):
     return JSONResponse(fail(str(error)))
@@ -67,13 +87,15 @@ async def business_error(request: Request, error: BusinessError):
 
 @app.exception_handler(HTTPException)
 async def http_error(request: Request, error: HTTPException):
-    return JSONResponse(fail(str(error.detail)), status_code=error.status_code, headers=error.headers)
+    return _agent_error_response(
+        request, fail(str(error.detail)), status_code=error.status_code, headers=error.headers,
+    )
 
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(request: Request, error: RequestValidationError):
     messages = [".".join(str(item) for item in entry["loc"]) + ": " + entry["msg"] for entry in error.errors()]
-    return JSONResponse(fail("参数错误：" + "; ".join(messages)), status_code=422)
+    return _agent_error_response(request, fail("参数错误：" + "; ".join(messages)), status_code=422)
 
 
 @app.exception_handler(Exception)
@@ -82,7 +104,7 @@ async def server_error(request: Request, error: Exception):
         log.warning("Agent 内部业务请求失败")
     else:
         log.exception("请求处理失败: %s", request.url.path, exc_info=error)
-    return JSONResponse(fail("服务器异常，请查看后端日志"), status_code=500)
+    return _agent_error_response(request, fail("服务器异常，请查看后端日志"), status_code=500)
 
 
 @app.get("/api/health", tags=["系统"])

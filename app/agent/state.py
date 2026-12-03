@@ -3,6 +3,10 @@
 import operator
 from typing import Annotated, Literal, TypedDict
 
+from pydantic import Field, TypeAdapter
+
+from app.agent.schemas import DecisionRequest
+
 
 RunStatus = Literal["running", "needs_input", "completed", "failed"]
 
@@ -21,6 +25,12 @@ class BudgetMatch(TypedDict):
     reason: str
 
 
+class ExcludedCandidate(TypedDict):
+    shop_id: int
+    name: str
+    reason: str
+
+
 class Suggestion(TypedDict):
     shop_id: int
     name: str
@@ -31,6 +41,7 @@ class Suggestion(TypedDict):
     voucher_ids: list[int]
     expense: dict | None
     limitations: list[str]
+    recommendation_reason: str | None
 
 
 class DecisionState(TypedDict, total=False):
@@ -46,7 +57,28 @@ class DecisionState(TypedDict, total=False):
     vouchers: list[dict]
     expenses: list[dict]
     suggestions: list[Suggestion]
+    excluded_candidates: list[ExcludedCandidate]
+    model_ranked: bool
     limitations: Annotated[list[str], operator.add]
     errors: Annotated[list[RunError], operator.add]
     steps: Annotated[list[str], operator.add]
     tool_calls: int
+
+
+BILL_AMOUNT = TypeAdapter(Annotated[int, Field(strict=True, ge=0, le=1_000_000_000)] | None)
+CONFIRMED = TypeAdapter(Annotated[bool, Field(strict=True)])
+
+
+def initial_state(
+    request: DecisionRequest, *, bill_amount_fen: int | None, conditions_confirmed: bool
+) -> DecisionState:
+    return {
+        "request": request.model_dump(mode="json"),
+        "bill_amount_fen": BILL_AMOUNT.validate_python(bill_amount_fen),
+        "conditions_confirmed": CONFIRMED.validate_python(conditions_confirmed),
+        "status": "running", "missing": [], "question": None,
+        "matched_type": None, "candidates": [], "evidence": [],
+        "vouchers": [], "expenses": [], "suggestions": [],
+        "excluded_candidates": [], "model_ranked": False,
+        "limitations": [], "errors": [], "steps": [], "tool_calls": 0,
+    }

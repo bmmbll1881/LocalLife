@@ -13,6 +13,7 @@ from app.agent.knowledge import KnowledgeScope, KnowledgeService, service_from_s
 from app.agent.rag_evidence import RagContractError, normalize
 from app.agent.rag_mcp import McpToolError, StdioMcpClient
 from app.agent.tools import build_tools
+from tests.agent.fake_model import ScriptedDecisionModel
 
 
 def _wire(document="shop-doc"):
@@ -70,10 +71,11 @@ def test_http_evidence_requires_actor_and_shop_scope_and_replay_does_not_rerun_m
     other = ctx.shop(actor, name="美食另一家")
     note = ctx.blog(actor, linked)
     client = _Mcp()
+    ctx.app.state.agent_model = ScriptedDecisionModel()
     ctx.app.state.agent_knowledge = KnowledgeService(
         client, KnowledgeScope("fixed-kb", {linked: ("美食小馆", None, frozenset({"shop-doc"}))}),
     )
-    turn = {"orchestration": "supervisor", "conditions": {"people": 2, "preference_text": "美食"}}
+    turn = {"orchestration": "single_agent", "conditions": {"people": 2, "preference_text": "美食"}}
     headers = {"Idempotency-Key": "youju-evidence"}
     assert ctx.request("POST", "/agent/turn", json=turn).status_code == 401
     assert ctx.request("POST", "/agent/turn", actor, json=turn | {"knowledge_base_id": "other"}).status_code == 422

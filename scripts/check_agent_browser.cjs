@@ -29,6 +29,7 @@ async function realModelRounds(page, reportPath) {
     for (let index = 0; index < 20; index += 1) {
       const [preference, budget, bill] = candidates[index % candidates.length];
       if (index > 0) await page.getByRole("button", { name: "开始新会话" }).click();
+      await page.getByLabel(/Single Agent/).check();
       await page.getByLabel("想找的店铺类型").fill(preference);
       await page.getByLabel("用餐人数", { exact: true }).fill("2");
       await page.getByLabel("人均预算（元）").fill(budget);
@@ -36,7 +37,6 @@ async function realModelRounds(page, reportPath) {
       if (await details.getAttribute("open") === null) await details.locator("summary").click();
       await page.getByLabel("预计整桌消费（元）").fill(bill);
       await page.getByRole("checkbox", { name: "按符合优惠规则的情景估算" }).check();
-      await page.getByRole("checkbox", { name: "启用模型规划（实验）" }).check();
       const started = performance.now();
       const [response] = await Promise.all([
         page.waitForResponse(r => r.url().endsWith("/api/agent/turn") && r.request().method() === "POST", { timeout: 40000 }),
@@ -54,7 +54,7 @@ async function realModelRounds(page, reportPath) {
         ui_ok: false,
       };
       rounds.push(row);
-      assert.equal(response.request().postDataJSON().orchestration, "model_planner");
+      assert.equal(response.request().postDataJSON().orchestration, "single_agent");
       if (response.ok() && decision?.status === "completed") {
         await page.getByRole("heading", { name: "第 1 轮建议" }).waitFor({ timeout: 5000 });
         if (index % candidates.length === 0) {
@@ -77,17 +77,15 @@ async function realModelRounds(page, reportPath) {
   assert.ok(rounds.every(row => row.ui_ok && row.model_attempts > 0 && row.errors.length === 0));
 }
 
-async function plannerUnavailable(page, reportPath, pageErrors) {
-  const report = { observed_at: new Date().toISOString(), mode: "planner_unavailable_browser", rounds: [] };
+async function modelUnavailable(page, reportPath, pageErrors) {
+  const report = { observed_at: new Date().toISOString(), mode: "model_unavailable_browser", rounds: [] };
   try {
+    await page.getByLabel(/Single Agent/).check();
     await page.getByLabel("想找的店铺类型").fill("美食");
     await page.getByLabel("用餐人数", { exact: true }).fill("2");
     await page.getByLabel("人均预算（元）").fill("100");
     const details = page.locator("details").filter({ hasText: "位置与消费情景" });
     if (await details.getAttribute("open") === null) await details.locator("summary").click();
-    const toggle = page.getByRole("checkbox", { name: "启用模型规划（实验）" });
-    assert.equal(await toggle.isChecked(), false);
-    await toggle.check();
     const started = performance.now();
     const [response] = await Promise.all([
       page.waitForResponse(r => r.url().endsWith("/api/agent/turn") && r.request().method() === "POST", { timeout: 20000 }),
@@ -97,46 +95,25 @@ async function plannerUnavailable(page, reportPath, pageErrors) {
       orchestration: response.request().postDataJSON().orchestration, http: response.status(),
       error_code: response.headers()["x-locallife-agent-error"] ?? null,
       duration_ms: Math.round(performance.now() - started), message_visible: false,
-      retry_offered: false, form_enabled: false, toggle_checked: null,
+      retry_offered: false, form_enabled: false,
     };
     report.rounds.push(row);
-    assert.equal(row.orchestration, "model_planner");
+    assert.equal(row.orchestration, "single_agent");
     assert.equal(row.http, 503);
     assert.equal(row.error_code, "model_unavailable");
-    await page.getByRole("alert").getByText("模型规划暂不可用。请取消勾选「启用模型规划（实验）」后重新提交。").waitFor();
+    await page.getByRole("alert").getByText("Agent 模型暂不可用，请检查模型配置后重试。").waitFor();
     row.message_visible = true;
     row.retry_offered = await page.getByRole("button", { name: "重试本轮" }).count() > 0;
     row.form_enabled = !(await page.getByRole("button", { name: "查看建议" }).isDisabled());
-    row.toggle_checked = await toggle.isChecked();
     assert.equal(row.retry_offered, false);
     assert.equal(row.form_enabled, true);
-    assert.equal(row.toggle_checked, true);
-
-    await toggle.uncheck();
-    const retryStarted = performance.now();
-    const [recovered] = await Promise.all([
-      page.waitForResponse(r => r.url().endsWith("/api/agent/turn") && r.request().method() === "POST", { timeout: 20000 }),
-      page.getByRole("button", { name: "查看建议" }).click(),
-    ]);
-    const retryRow = {
-      orchestration: recovered.request().postDataJSON().orchestration, http: recovered.status(),
-      error_code: recovered.headers()["x-locallife-agent-error"] ?? null,
-      duration_ms: Math.round(performance.now() - retryStarted), recovered: false,
-    };
-    report.rounds.push(retryRow);
-    assert.equal(retryRow.orchestration, "pipeline");
-    assert.equal(retryRow.http, 200);
-    await page.getByRole("heading", { name: "第 1 轮建议" }).waitFor();
-    await page.getByRole("link", { name: "美食小馆" }).waitFor();
-    assert.equal(await page.getByRole("alert").count(), 0);
-    retryRow.recovered = true;
+    assert.equal(await page.getByLabel("想找的店铺类型").inputValue(), "美食");
   } finally {
     report.page_errors = pageErrors;
     if (reportPath) fs.writeFileSync(reportPath, JSON.stringify(report, null, 2) + "\n");
   }
-  assert.equal(report.rounds.length, 2);
+  assert.equal(report.rounds.length, 1);
   assert.equal(report.rounds[0].message_visible, true);
-  assert.equal(report.rounds[1].recovered, true);
 }
 
 async function memoryAndRestore(browser, page, reportPath) {
@@ -154,6 +131,7 @@ async function memoryAndRestore(browser, page, reportPath) {
     checks.push("save_profile_and_mobile_width");
 
     await page.getByText("会话与长期记忆", { exact: true }).click();
+    await page.getByLabel(/Single Agent/).check();
     await page.getByLabel("用餐人数", { exact: true }).fill("2");
     await page.getByRole("checkbox", { name: "本轮使用长期记忆" }).check();
     await page.getByRole("button", { name: "查看建议" }).click();
@@ -212,7 +190,7 @@ async function main() {
     await page.getByRole("link", { name: "按预算找店" }).click();
     await login(page, "13900000019");
     if (process.argv[3] === "--planner-unavailable") {
-      await plannerUnavailable(page, process.argv[4], pageErrors);
+      await modelUnavailable(page, process.argv[4], pageErrors);
       assert.deepEqual(pageErrors, []);
       return;
     }
@@ -222,6 +200,7 @@ async function main() {
       return;
     }
     if (process.argv[3] === "--youju") {
+      await page.getByLabel(/Single Agent/).check();
       await page.getByLabel("想找的店铺类型").fill("美食");
       await page.getByLabel("用餐人数", { exact: true }).fill("2");
       await page.getByLabel("人均预算（元）").fill("100");
@@ -277,7 +256,7 @@ async function main() {
               conditions: { people: 2, preference_text: "美食" },
               bill_amount_fen: null,
               conditions_confirmed: false,
-              orchestration: "pipeline",
+              orchestration: "single_agent",
               decision: {
                 status: "failed",
                 missing: [],
@@ -289,7 +268,7 @@ async function main() {
                 expenses: [],
                 suggestions: [],
                 limitations: [],
-                errors: [{ code: "auth_error", scope: "resolve_category", message: "业务接口拒绝了当前身份或权限。" }],
+                errors: [{ code: "auth_error", scope: "find_shops", message: "业务接口拒绝了当前身份或权限。" }],
                 steps: [],
                 tool_calls: 1,
               },
@@ -301,6 +280,7 @@ async function main() {
       }
     });
 
+    await page.getByLabel(/Single Agent/).check();
     await page.getByLabel("想找的店铺类型").fill("美食");
     await page.getByRole("button", { name: "查看建议" }).evaluate(button => {
       const form = button.form;
@@ -309,7 +289,7 @@ async function main() {
     });
     await page.getByText("请告诉我你的用餐人数。").waitFor();
     assert.equal(attempts.length, 1);
-    assert.equal(attempts[0].body.orchestration, "pipeline");
+    assert.equal(attempts[0].body.orchestration, "single_agent");
     await page.getByLabel("用餐人数", { exact: true }).fill("2");
     await page.getByLabel("人均预算（元）").fill("100");
     await page.getByText("位置与消费情景").click();
@@ -383,6 +363,7 @@ async function main() {
     await login(page, "13900000020");
     await page.getByRole("heading", { name: "商铺建议", exact: true }).waitFor();
     assert.equal(await page.getByLabel("人均预算（元）").inputValue(), "");
+    await page.getByLabel(/Single Agent/).check();
     await page.getByLabel("想找的店铺类型").fill("美食");
     await page.getByLabel("用餐人数", { exact: true }).fill("2");
     failure = "auth-error";

@@ -27,6 +27,7 @@ DDL = [
 
 AGENT_VERSION = "20261121-agent-turn-storage"
 MEMORY_VERSION = "20261123-agent-memory"
+TRACE_VERSION = "20261203-agent-trace"
 AGENT_STORAGE_DDL = """CREATE TABLE IF NOT EXISTS tb_agent_storage (
     id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
     epoch BIGINT UNSIGNED NOT NULL,
@@ -67,6 +68,48 @@ AGENT_DDL = [
         UNIQUE KEY uq_agent_memory_source (user_id, source_key),
         KEY ix_agent_memory_recent (user_id, kind, updated_at, id),
         KEY ix_agent_memory_expiry (expires_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""",
+    """CREATE TABLE IF NOT EXISTS tb_agent_trace (
+        trace_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+        user_id BIGINT UNSIGNED NOT NULL,
+        session_id VARBINARY(256) NULL,
+        auth_epoch BIGINT UNSIGNED NOT NULL DEFAULT 0,
+        orchestration VARCHAR(32) NOT NULL,
+        status VARCHAR(32) NOT NULL,
+        model VARCHAR(128) NULL,
+        error_code VARCHAR(64) NULL,
+        error_message TEXT NULL,
+        summary_json LONGTEXT NULL,
+        started_at DATETIME(6) NOT NULL,
+        finished_at DATETIME(6) NULL,
+        duration_ms INT UNSIGNED NULL,
+        expires_at DATETIME(6) NOT NULL,
+        KEY ix_agent_trace_user_session (user_id, session_id, started_at),
+        KEY ix_agent_trace_expiry (expires_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""",
+    """CREATE TABLE IF NOT EXISTS tb_agent_trace_step (
+        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+        trace_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+        step_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+        parent_step_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+        seq INT UNSIGNED NOT NULL,
+        kind VARCHAR(32) NOT NULL,
+        agent_id VARCHAR(64) NOT NULL,
+        name VARCHAR(128) NOT NULL,
+        status VARCHAR(32) NOT NULL,
+        attempt SMALLINT UNSIGNED NOT NULL DEFAULT 1,
+        retries SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+        error_code VARCHAR(64) NULL,
+        error_message TEXT NULL,
+        input_json LONGTEXT NULL,
+        output_json LONGTEXT NULL,
+        metrics_json LONGTEXT NULL,
+        started_at DATETIME(6) NOT NULL,
+        finished_at DATETIME(6) NULL,
+        duration_ms INT UNSIGNED NULL,
+        UNIQUE KEY uq_agent_trace_step_id (trace_id, step_id),
+        KEY ix_agent_trace_step_seq (trace_id, seq),
+        KEY ix_agent_trace_step_parent (trace_id, parent_step_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""",
 ]
 
@@ -140,10 +183,23 @@ def upgrade(db, redis):
                     "FOREIGN KEY (user_id, session_id) REFERENCES tb_agent_session (user_id, session_id) "
                     "ON DELETE CASCADE", connection=conn,
                 )
+            trace_fk = db.one(
+                "SELECT CONSTRAINT_NAME FROM information_schema.referential_constraints "
+                "WHERE constraint_schema=DATABASE() AND table_name='tb_agent_trace_step' "
+                "AND constraint_name='fk_agent_trace_step_trace'", connection=conn,
+            )
+            if not trace_fk:
+                db.execute(
+                    "ALTER TABLE tb_agent_trace_step ADD CONSTRAINT fk_agent_trace_step_trace "
+                    "FOREIGN KEY (trace_id) REFERENCES tb_agent_trace (trace_id) "
+                    "ON DELETE CASCADE", connection=conn,
+                )
             db.execute("INSERT IGNORE INTO tb_schema_version(version) VALUES (:version)",
                        {"version": AGENT_VERSION}, conn)
             db.execute("INSERT IGNORE INTO tb_schema_version(version) VALUES (:version)",
                        {"version": MEMORY_VERSION}, conn)
+            db.execute("INSERT IGNORE INTO tb_schema_version(version) VALUES (:version)",
+                       {"version": TRACE_VERSION}, conn)
             conn.commit()
         finally:
             conn.execute(text("SELECT RELEASE_LOCK('locallife-schema')"))
@@ -152,9 +208,9 @@ def upgrade(db, redis):
 def require_schema(db):
     try:
         row = db.one("SELECT COUNT(*) AS n FROM tb_schema_version "
-                     "WHERE version IN ('20261115-decision-support', :agent, :memory)",
-                     {"agent": AGENT_VERSION, "memory": MEMORY_VERSION})
+                     "WHERE version IN ('20261115-decision-support', :agent, :memory, :trace)",
+                     {"agent": AGENT_VERSION, "memory": MEMORY_VERSION, "trace": TRACE_VERSION})
     except Exception as error:
         raise RuntimeError("请先运行 .venv\\Scripts\\python.exe scripts\\upgrade_database.py") from error
-    if row["n"] != 3:
+    if row["n"] != 4:
         raise RuntimeError("业务数据库迁移尚未完成，请运行 scripts/upgrade_database.py")

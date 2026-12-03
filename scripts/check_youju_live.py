@@ -9,17 +9,17 @@ from pathlib import Path
 import subprocess
 import time
 
-from scripts.agent_recovery_cases import BASE, _client, _data, _login, _turn, isolated_environment
+from scripts.isolated_env import BASE, _client, _data, _login, _turn, isolated_environment
 
 
 def _run(report, browser):
     os.environ["LOCALLIFE_RECOVERY_REAL_YOUJU"] = "1"
     try:
-        with isolated_environment() as server:
+        with isolated_environment(real_model=True) as server:
             server.start()
             with _client(server, 40) as client:
                 token, _ = _login(client, "13910790001")
-                body = {"orchestration": "supervisor", "conditions": BASE}
+                body = {"orchestration": "single_agent", "conditions": BASE}
                 assert _turn(client, "", body).status_code == 401
                 started = time.monotonic()
                 response = _turn(client, token, body, key="live-youju")

@@ -150,7 +150,7 @@ class RunContextTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("estimate_expense", context.tools)
 
     async def test_invalid_arguments_return_invalid_input_without_budget_charge(self):
-        trace = TurnTrace("pipeline")
+        trace = TurnTrace("single_agent")
         client = FakeClient()
         context = AgentContext(client, trace=trace)
         invalid_calls = [
@@ -170,7 +170,7 @@ class RunContextTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client.calls, 0)
         self.assertEqual([event["error_code"] for event in trace.events], ["invalid_input"] * 3)
 
-    async def test_estimate_expense_prefetches_voucher_snapshot_within_budget(self):
+    async def test_estimate_expense_requires_prior_voucher_snapshot_without_prefetch(self):
         def make_http(calls):
             def handler(request):
                 calls.append(f"{request.method}:{request.url.path}")
@@ -201,36 +201,30 @@ class RunContextTests(unittest.IsolatedAsyncioTestCase):
                     raw = BusinessAPIClient(http, token="unit-test-token")
                     client = WrappedClient(raw) if wrap else raw
 
-                    # 预算仅够一次调用时，预拉券页后即触发 budget_exceeded，不会发出第二次 HTTP。
-                    tight = AgentContext(client, budget=RunBudget(max_tool_calls=1))
-                    with self.assertRaises(RunLimitExceeded) as raised:
-                        await tight.call_tool(
-                            "estimate_expense", shop_id=1, bill_amount=20000, people=2,
-                            voucher_id=7, conditions_confirmed=True,
-                        )
-                    self.assertEqual(raised.exception.code, "budget_exceeded")
-                    self.assertEqual(calls, ["GET:/api/voucher/list/1"])
-                    self.assertEqual(tight.tool_calls, 1)
-
-                    calls.clear()
-                    trace = TurnTrace("pipeline")
-                    ctx = AgentContext(client, trace=trace)
-                    res = await ctx.call_tool(
+                    # 缺少本任务优惠快照时直接拒绝试算，不隐式预拉，也不消耗预算。
+                    trace = TurnTrace("single_agent")
+                    ctx = AgentContext(client, budget=RunBudget(max_tool_calls=1), trace=trace)
+                    missing = await ctx.call_tool(
                         "estimate_expense", shop_id=1, bill_amount=20000, people=2,
                         voucher_id=7, conditions_confirmed=True,
                     )
-                    self.assertTrue(res["success"])
-                    self.assertEqual(calls, ["GET:/api/voucher/list/1", "POST:/api/voucher/estimate"])
-                    self.assertEqual(ctx.tool_calls, 2)
-                    self.assertEqual([e["tool"] for e in trace.events], ["list_vouchers", "estimate_expense"])
+                    self.assertFalse(missing["success"])
+                    self.assertEqual(missing["error"]["code"], "voucher_snapshot_missing")
+                    self.assertEqual(calls, [])
+                    self.assertEqual(ctx.tool_calls, 0)
+                    self.assertEqual([e["error_code"] for e in trace.events], ["voucher_snapshot_missing"])
 
-                    # 已有快照时（包括包装客户端）只发一次 POST。
+                    # 先显式读取优惠快照，再试算，发一次 GET 和一次 POST。
                     calls.clear()
-                    ctx2 = AgentContext(client)
-                    await ctx2.call_tool("list_vouchers", shop_id=1)
-                    await ctx2.call_tool(
+                    trace2 = TurnTrace("single_agent")
+                    ctx2 = AgentContext(client, trace=trace2)
+                    listed = await ctx2.call_tool("list_vouchers", shop_id=1)
+                    self.assertTrue(listed["success"])
+                    estimated = await ctx2.call_tool(
                         "estimate_expense", shop_id=1, bill_amount=20000, people=2,
                         voucher_id=7, conditions_confirmed=True,
                     )
+                    self.assertTrue(estimated["success"])
                     self.assertEqual(calls, ["GET:/api/voucher/list/1", "POST:/api/voucher/estimate"])
                     self.assertEqual(ctx2.tool_calls, 2)
+                    self.assertEqual([e["tool"] for e in trace2.events], ["list_vouchers", "estimate_expense"])

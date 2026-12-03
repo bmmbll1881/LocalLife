@@ -16,10 +16,14 @@ from app.agent.session import (
     InMemorySessionStore,
     SessionConflict,
     SessionLimitExceeded,
+    SessionState,
+    TurnRecord,
     TurnRequest,
+    TurnResult,
     merge_conditions,
     run_turn,
 )
+from fake_model import ScriptedDecisionModel
 
 
 class FakeClient:
@@ -72,12 +76,12 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         return FakeClient(**kwargs)
 
     @staticmethod
-    def model(payload):
-        return FakeListChatModel(responses=[json.dumps(payload, ensure_ascii=False)])
+    def model(payload=None):
+        return ScriptedDecisionModel(intent_payload=payload)
 
     @staticmethod
     def request(**kwargs):
-        values = {"user_id": 1, "session_id": "s"}
+        values = {"user_id": 1, "session_id": "s", "orchestration": "single_agent"}
         values.update(kwargs)
         return TurnRequest(**values)
 
@@ -125,6 +129,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         await run_turn(
             store, client,
             self.request(conditions=DecisionRequest(people=3, preference_text="火锅")),
+            model=self.model(),
         )
         turn = await run_turn(
             store, client,
@@ -149,6 +154,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         await run_turn(
             store, client,
             self.request(conditions=DecisionRequest(people=2, preference_text="火锅")),
+            model=self.model(),
         )
         turn = await run_turn(
             store, client, self.request(text="烧烤"),
@@ -164,9 +170,10 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
             store, client,
             self.request(conditions=DecisionRequest(people=2, preference_text="火锅"),
                          bill_amount_fen=10000, conditions_confirmed=True),
+            model=self.model(),
         )
         self.assertTrue(first.conditions_confirmed)
-        second = await run_turn(store, client, self.request(bill_amount_fen=8000))
+        second = await run_turn(store, client, self.request(bill_amount_fen=8000), model=self.model())
         self.assertEqual(second.conditions.people, 2)
         self.assertEqual(second.bill_amount_fen, 8000)
         self.assertFalse(second.conditions_confirmed)
@@ -176,6 +183,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         third = await run_turn(
             store, client,
             self.request(bill_amount_fen=9000, conditions_confirmed=True),
+            model=self.model(),
         )
         self.assertTrue(third.conditions_confirmed)
         state = await self.state(store)
@@ -188,11 +196,13 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
             store, client,
             self.request(conditions=DecisionRequest(people=2, preference_text="火锅"),
                          bill_amount_fen=10000, conditions_confirmed=True),
+            model=self.model(),
         )
         turn = await run_turn(
             store, client,
             self.request(reset=True,
                          conditions=DecisionRequest(people=5, preference_text="火锅")),
+            model=self.model(),
         )
         self.assertEqual(turn.turn_index, 1)
         state = await self.state(store)
@@ -205,13 +215,15 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         store, client = self.make_store(), self.make_client()
         await run_turn(
             store, client,
-            TurnRequest(user_id=1, session_id="s",
+            TurnRequest(user_id=1, session_id="s", orchestration="single_agent",
                         conditions=DecisionRequest(people=2, preference_text="火锅")),
+            model=self.model(),
         )
         second = await run_turn(
             store, client,
-            TurnRequest(user_id=2, session_id="s",
+            TurnRequest(user_id=2, session_id="s", orchestration="single_agent",
                         conditions=DecisionRequest(people=5, preference_text="火锅")),
+            model=self.model(),
         )
         self.assertEqual(second.turn_index, 1)
         first_state = await self.state(store, user_id=1)
@@ -225,14 +237,16 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         store, client = self.make_store(), self.make_client()
         first = await run_turn(
             store, client,
-            TurnRequest(user_id=1,
+            TurnRequest(user_id=1, orchestration="single_agent",
                         conditions=DecisionRequest(people=2, preference_text="火锅")),
+            model=self.model(),
         )
         self.assertTrue(first.session_id)
         second = await run_turn(
             store, client,
-            TurnRequest(user_id=1, session_id=first.session_id,
+            TurnRequest(user_id=1, session_id=first.session_id, orchestration="single_agent",
                         conditions=DecisionRequest(people=3)),
+            model=self.model(),
         )
         self.assertEqual(second.turn_index, 2)
         self.assertEqual(second.conditions.people, 3)
@@ -243,10 +257,12 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         await run_turn(
             store, client,
             self.request(conditions=DecisionRequest(people=2, preference_text="火锅")),
+            model=self.model(),
         )
         with self.assertRaises(SessionLimitExceeded) as raised:
             await run_turn(
                 store, client, self.request(conditions=DecisionRequest(people=3)),
+                model=self.model(),
             )
         self.assertEqual(raised.exception.code, "max_turns_exceeded")
         state = await self.state(store)
@@ -260,15 +276,18 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         await run_turn(
             store, client,
             self.request(conditions=DecisionRequest(people=2, preference_text="火锅")),
+            model=self.model(),
         )
         now[0] = 5.0
         second = await run_turn(
             store, client, self.request(conditions=DecisionRequest(people=3)),
+            model=self.model(),
         )
         self.assertEqual(second.turn_index, 2)
         now[0] = 20.0
         third = await run_turn(
             store, client, self.request(conditions=DecisionRequest(people=4)),
+            model=self.model(),
         )
         self.assertEqual(third.turn_index, 1)
         state = await self.state(store)
@@ -311,11 +330,13 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         first = asyncio.create_task(run_turn(
             store, client,
             self.request(conditions=DecisionRequest(people=2, preference_text="火锅")),
+            model=self.model(),
         ))
         await asyncio.wait_for(client.started.wait(), timeout=5)
         second = asyncio.create_task(run_turn(
             store, client,
             self.request(conditions=DecisionRequest(people=3, preference_text="火锅")),
+            model=self.model(),
         ))
         await asyncio.sleep(0)
         self.assertFalse(await store.delete(1, "s"))
@@ -332,13 +353,15 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         store, client = self.make_store(max_sessions=1), self.make_client()
         await run_turn(
             store, client,
-            TurnRequest(user_id=1, session_id="a",
+            TurnRequest(user_id=1, session_id="a", orchestration="single_agent",
                         conditions=DecisionRequest(people=2, preference_text="火锅")),
+            model=self.model(),
         )
         await run_turn(
             store, client,
-            TurnRequest(user_id=2, session_id="b",
+            TurnRequest(user_id=2, session_id="b", orchestration="single_agent",
                         conditions=DecisionRequest(people=3, preference_text="火锅")),
+            model=self.model(),
         )
         async with store.acquire(1, "a") as session:
             self.assertEqual(session.state.turns, [])
@@ -369,6 +392,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         await run_turn(
             store, client,
             self.request(conditions=DecisionRequest(people=2, preference_text="火锅")),
+            model=self.model(),
         )
         with self.assertRaises(IntentError):
             await run_turn(
@@ -384,11 +408,12 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unexpected_decision_error_does_not_commit(self):
         store, client = self.make_store(), self.make_client()
-        with patch("app.agent.session.run_decision", side_effect=RuntimeError("boom")):
+        with patch("app.agent.session.run_tool_agent", side_effect=RuntimeError("boom")):
             with self.assertRaises(RuntimeError):
                 await run_turn(
                     store, client,
                     self.request(conditions=DecisionRequest(people=2, preference_text="火锅")),
+                    model=self.model(),
                 )
         self.assertEqual((await self.state(store)).turns, [])
 
@@ -397,6 +422,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         turn = await run_turn(
             store, client,
             self.request(conditions=DecisionRequest(people=2, preference_text="火锅")),
+            model=self.model(),
             budget=RunBudget(max_tool_calls=1),
         )
         self.assertEqual(turn.decision["status"], "failed")
@@ -404,21 +430,28 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(state.turns), 1)
         self.assertEqual(state.turns[0].status, "failed")
 
-    async def test_pipeline_and_supervisor_orchestration(self):
-        store, client = self.make_store(), self.make_client()
-        pipeline = await run_turn(
-            store, client,
-            self.request(conditions=DecisionRequest(people=2, preference_text="火锅")),
-        )
-        self.assertEqual(pipeline.decision["status"], "completed")
-        self.assertNotIn("handoffs", pipeline.decision)
-        supervised = await run_turn(
-            store, client,
-            self.request(conditions=DecisionRequest(people=3),
-                         orchestration="supervisor"),
-        )
-        self.assertEqual(supervised.decision["status"], "completed")
-        self.assertEqual(supervised.decision["handoffs"], 4)
+    async def test_rejects_removed_orchestrations_and_reads_legacy_records(self):
+        for mode in ("agent", "pipeline", "supervisor", "model_planner"):
+            with self.subTest(mode=mode), self.assertRaises(ValidationError):
+                TurnRequest(user_id=1, conditions=DecisionRequest(people=2), orchestration=mode)
+            now = datetime.now(timezone.utc)
+            record = TurnRecord(
+                turn_index=1,
+                conditions=DecisionRequest(people=2, preference_text="火锅"),
+                orchestration=mode,
+                status="completed",
+                created_at=now,
+            )
+            state = SessionState(
+                session_id="s", user_id=1, turns=[record], created_at=now, updated_at=now,
+            )
+            result = TurnResult(
+                session_id="s", turn_index=1,
+                conditions=DecisionRequest(people=2, preference_text="火锅"),
+                conditions_confirmed=False, orchestration=mode, decision={"status": "completed"},
+            )
+            self.assertEqual(SessionState.model_validate_json(state.model_dump_json()).turns[0].orchestration, mode)
+            self.assertEqual(TurnResult.model_validate_json(result.model_dump_json()).orchestration, mode)
 
     async def test_category_follow_up(self):
         client = self.make_client(categories=[
@@ -432,7 +465,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
                               "radius_m": 2000, "radius_text": "附近2公里"}),
         )
         self.assertEqual(first.decision["status"], "needs_input")
-        self.assertIn("候选有", first.decision["question"])
+        self.assertIn("参考分类有", first.decision["question"])
         self.assertIsNone(first.decision["matched_type"])
         second = await run_turn(
             store, client, self.request(text="娱乐"),
@@ -445,7 +478,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         store, client = self.make_store(), self.make_client()
         await run_turn(store, client, self.request(
             conditions=DecisionRequest(people=3, preference_text="火锅", search_keyword="火锅"),
-        ))
+        ), model=self.model())
         second = await run_turn(
             store, client, self.request(text="想吃点清淡的日料"),
             model=self.model({"preference_text": "想吃点清淡的日料"}),
@@ -472,19 +505,22 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_turn_request_contracts(self):
         with self.assertRaises(ValidationError):
-            TurnRequest(user_id=1)
+            TurnRequest(user_id=1, orchestration="single_agent")
         with self.assertRaises(ValidationError):
-            TurnRequest(user_id=1, text="x", conditions=DecisionRequest())
+            TurnRequest(user_id=1, conditions=DecisionRequest(people=1))
+        with self.assertRaises(ValidationError):
+            TurnRequest(user_id=1, text="x", conditions=DecisionRequest(), orchestration="single_agent")
         with self.assertRaises(ValidationError):
             TurnRequest(user_id=1, conditions=DecisionRequest(people=1),
-                        location=(1.0, 2.0))
-        self.assertEqual(TurnRequest(user_id=1, bill_amount_fen=100).bill_amount_fen, 100)
+                        location=(1.0, 2.0), orchestration="single_agent")
+        self.assertEqual(TurnRequest(user_id=1, bill_amount_fen=100, orchestration="single_agent").bill_amount_fen, 100)
 
     async def test_result_conditions_are_detached_from_session(self):
         store, client = self.make_store(), self.make_client()
         turn = await run_turn(
             store, client,
             self.request(conditions=DecisionRequest(people=2, preference_text="火锅")),
+            model=self.model(),
         )
         turn.conditions.people = 99
         state = await self.state(store)
@@ -496,6 +532,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         turn = await run_turn(
             store, client,
             self.request(conditions=DecisionRequest(people=2, preference_text="火锅")),
+            model=self.model(),
         )
         payload = turn.model_dump(mode="json")
         self.assertEqual(payload["session_id"], "s")
@@ -523,11 +560,13 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
                 ),
                 bill_amount_fen=12000, conditions_confirmed=True,
             ),
+            model=self.model(),
         )
         self.assertTrue(first.conditions_confirmed)
         second = await run_turn(
             store, client,
             self.request(clear_fields=["budget_per_person_fen", "radius_m", "location", "bill_amount_fen"]),
+            model=self.model(),
         )
         self.assertEqual(second.turn_index, 2)
         self.assertEqual(second.conditions.people, 2)
@@ -541,23 +580,25 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client.searches, ["火锅"])
 
         with self.assertRaises(ValidationError):
-            TurnRequest(user_id=1, clear_fields=["radius_m", "radius_m"])
+            TurnRequest(user_id=1, clear_fields=["radius_m", "radius_m"], orchestration="single_agent")
         with self.assertRaises(ValidationError):
             TurnRequest(
                 user_id=1,
                 conditions=DecisionRequest(budget_per_person_fen=5000),
                 clear_fields=["budget_per_person_fen"],
+                orchestration="single_agent",
             )
         with self.assertRaises(ValidationError):
             TurnRequest(
                 user_id=1,
                 conditions=DecisionRequest(radius_m=500),
                 clear_fields=["radius_m"],
+                orchestration="single_agent",
             )
         with self.assertRaises(ValidationError):
-            TurnRequest(user_id=1, text="火锅", location=(120.0, 30.0), clear_fields=["location"])
+            TurnRequest(user_id=1, text="火锅", location=(120.0, 30.0), clear_fields=["location"], orchestration="single_agent")
         with self.assertRaises(ValidationError):
-            TurnRequest(user_id=1, bill_amount_fen=100, clear_fields=["bill_amount_fen"])
+            TurnRequest(user_id=1, bill_amount_fen=100, clear_fields=["bill_amount_fen"], orchestration="single_agent")
 
     async def test_resending_unchanged_preference_preserves_search_keyword(self):
         client = self.make_client(categories=[
@@ -569,11 +610,13 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
             self.request(conditions=DecisionRequest(
                 people=2, preference_text="想吃日料", search_keyword="日料",
             )),
+            model=self.model(),
         )
         self.assertEqual(first.decision["status"], "completed")
         second = await run_turn(
             store, client,
             self.request(conditions=DecisionRequest(people=3, preference_text="想吃日料")),
+            model=self.model(),
         )
         self.assertEqual(second.decision["status"], "completed")
         self.assertEqual(second.conditions.search_keyword, "日料")
@@ -582,12 +625,14 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         third = await run_turn(
             store, client,
             self.request(conditions=DecisionRequest(preference_text="想吃日料", search_keyword="想吃")),
+            model=self.model(),
         )
         self.assertEqual(third.conditions.search_keyword, "想吃")
 
         fourth = await run_turn(
             store, client,
             self.request(conditions=DecisionRequest(preference_text="烧烤")),
+            model=self.model(),
         )
         self.assertIsNone(fourth.conditions.search_keyword)
         self.assertEqual(client.searches[-1], "烧烤")
@@ -597,11 +642,13 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         first = await run_turn(
             store, client,
             self.request(conditions=DecisionRequest(people=2, preference_text="火锅")),
+            model=self.model(),
         )
         initial_state = await self.state(store)
         second = await run_turn(
             store, client,
             self.request(reset=True, conditions=DecisionRequest(people=4, preference_text="火锅")),
+            model=self.model(),
         )
         reset_state = await self.state(store)
         self.assertEqual(first.session_id, second.session_id)
@@ -614,21 +661,23 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         first_ask = await run_turn(
             store1, client1,
             self.request(conditions=DecisionRequest(people=2)),
+            model=self.model(),
         )
         self.assertEqual(first_ask.decision["status"], "needs_input")
         with self.assertRaises(SessionLimitExceeded) as raised1:
-            await run_turn(store1, client1, self.request(conditions=DecisionRequest(preference_text="火锅")))
+            await run_turn(store1, client1, self.request(conditions=DecisionRequest(preference_text="火锅")), model=self.model())
         self.assertEqual(raised1.exception.code, "max_turns_exceeded")
 
         store2, client2 = self.make_store(max_turns=1), self.make_client()
         first_fail = await run_turn(
             store2, client2,
             self.request(conditions=DecisionRequest(people=2, preference_text="火锅")),
+            model=self.model(),
             budget=RunBudget(max_tool_calls=1),
         )
         self.assertEqual(first_fail.decision["status"], "failed")
         with self.assertRaises(SessionLimitExceeded) as raised2:
-            await run_turn(store2, client2, self.request(bill_amount_fen=0))
+            await run_turn(store2, client2, self.request(bill_amount_fen=0), model=self.model())
         self.assertEqual(raised2.exception.code, "max_turns_exceeded")
 
     async def test_idempotency_replay_cap_evicts_to_tombstone_and_key_scopes(self):
@@ -636,24 +685,25 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         req1 = self.request(conditions=DecisionRequest(people=2, preference_text="火锅"))
         req2 = self.request(conditions=DecisionRequest(people=3))
         req3 = self.request(conditions=DecisionRequest(people=4))
-        res1 = await run_turn(store, client, req1, idempotency_key="k1")
-        res2 = await run_turn(store, client, req2, idempotency_key="k2")
-        res3 = await run_turn(store, client, req3, idempotency_key="k3")
+        res1 = await run_turn(store, client, req1, model=self.model(), idempotency_key="k1")
+        res2 = await run_turn(store, client, req2, model=self.model(), idempotency_key="k2")
+        res3 = await run_turn(store, client, req3, model=self.model(), idempotency_key="k3")
 
         with self.assertRaises(SessionConflict) as expired:
-            await run_turn(store, client, req1, idempotency_key="k1")
+            await run_turn(store, client, req1, model=self.model(), idempotency_key="k1")
         self.assertEqual(expired.exception.code, "idempotency_expired")
         with self.assertRaises(SessionConflict) as conflict:
-            await run_turn(store, client, req2, idempotency_key="k1")
+            await run_turn(store, client, req2, model=self.model(), idempotency_key="k1")
         self.assertEqual(conflict.exception.code, "idempotency_conflict")
-        self.assertEqual(await run_turn(store, client, req2, idempotency_key="k2"), res2)
-        self.assertEqual(await run_turn(store, client, req3, idempotency_key="k3"), res3)
+        self.assertEqual(await run_turn(store, client, req2, model=self.model(), idempotency_key="k2"), res2)
+        self.assertEqual(await run_turn(store, client, req3, model=self.model(), idempotency_key="k3"), res3)
         self.assertEqual(res1.turn_index, 1)
 
         # 幂等键按 (user_id, session_id) 隔离。
         other_session = await run_turn(
             store, client,
-            TurnRequest(user_id=1, session_id="other", conditions=DecisionRequest(people=2, preference_text="火锅")),
+            TurnRequest(user_id=1, session_id="other", conditions=DecisionRequest(people=2, preference_text="火锅"), orchestration="single_agent"),
+            model=self.model(),
             idempotency_key="k2",
         )
         self.assertEqual(other_session.turn_index, 1)
@@ -661,15 +711,16 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
     async def test_derived_session_id_retry_replays_original_request(self):
         store, client = self.make_store(), self.make_client()
         first_req = TurnRequest(
-            user_id=1, conditions=DecisionRequest(people=2, preference_text="火锅"),
+            user_id=1, conditions=DecisionRequest(people=2, preference_text="火锅"), orchestration="single_agent",
         )
-        first = await run_turn(store, client, first_req, idempotency_key="k-derived")
+        first = await run_turn(store, client, first_req, model=self.model(), idempotency_key="k-derived")
         self.assertEqual(len(client.searches), 1)
         retry_req = TurnRequest(
             user_id=1, session_id=first.session_id,
             conditions=DecisionRequest(people=2, preference_text="火锅"),
+            orchestration="single_agent",
         )
-        replayed = await run_turn(store, client, retry_req, idempotency_key="k-derived")
+        replayed = await run_turn(store, client, retry_req, model=self.model(), idempotency_key="k-derived")
         self.assertEqual(replayed, first)
         self.assertEqual(len(client.searches), 1)
         with self.assertRaises(SessionConflict) as raised:
@@ -678,7 +729,9 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
                 TurnRequest(
                     user_id=1, session_id=first.session_id,
                     conditions=DecisionRequest(people=5, preference_text="火锅"),
+                    orchestration="single_agent",
                 ),
+                model=self.model(),
                 idempotency_key="k-derived",
             )
         self.assertEqual(raised.exception.code, "idempotency_conflict")
@@ -689,7 +742,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         calls = 0
         from app.agent import session as session_module
 
-        original = session_module.run_decision
+        original = session_module.run_tool_agent
 
         async def fail_decision(*args, **kwargs):
             nonlocal calls
@@ -702,9 +755,9 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
                 "steps": [], "tool_calls": 1,
             }
 
-        with patch("app.agent.session.run_decision", side_effect=fail_decision):
-            first = await run_turn(store, client, req, idempotency_key="failed-key")
-            second = await run_turn(store, client, req, idempotency_key="failed-key")
+        with patch("app.agent.session.run_tool_agent", side_effect=fail_decision):
+            first = await run_turn(store, client, req, model=self.model(), idempotency_key="failed-key")
+            second = await run_turn(store, client, req, model=self.model(), idempotency_key="failed-key")
         self.assertEqual(first.decision["status"], "failed")
         self.assertEqual(second, first)
         self.assertEqual(calls, 1)
@@ -714,7 +767,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         store, client = self.make_store(), self.make_client()
         from app.agent import session as session_module
 
-        original = session_module.run_decision
+        original = session_module.run_tool_agent
 
         async def slow_complete(client_arg, conditions_arg, **kwargs):
             completed = await original(
@@ -723,10 +776,11 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.08)
             return completed
 
-        with patch("app.agent.session.run_decision", side_effect=slow_complete):
+        with patch("app.agent.session.run_tool_agent", side_effect=slow_complete):
             result = await run_turn(
                 store, client,
                 self.request(conditions=DecisionRequest(people=2, preference_text="火锅")),
+                model=self.model(),
                 budget=RunBudget(max_seconds=0.05),
             )
         self.assertEqual(result.decision["status"], "completed")
@@ -768,6 +822,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         degraded = await run_turn(
             store1, client1,
             self.request(conditions=DecisionRequest(people=2, preference_text="火锅"), memory_enabled=True),
+            model=self.model(),
         )
         self.assertEqual(degraded.decision["status"], "completed")
         self.assertIn("长期记忆读取失败，本轮未应用长期记忆。", degraded.decision["limitations"])
@@ -783,6 +838,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
             await run_turn(
                 store2, client2,
                 self.request(conditions=DecisionRequest(people=2, preference_text="火锅"), memory_enabled=True),
+                model=self.model(),
                 budget=RunBudget(max_seconds=0.05),
             )
         self.assertEqual(timed_out.exception.code, "timeout")
@@ -802,6 +858,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         first = await run_turn(
             store3, client3,
             self.request(conditions=DecisionRequest(people=2, preference_text="火锅"), memory_enabled=True),
+            model=self.model(),
         )
         self.assertEqual(first.conditions.budget_per_person_fen, 8000)
         self.assertEqual(first.conditions.radius_m, 900)
@@ -810,11 +867,14 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         cleared = await run_turn(
             store3, client3,
             self.request(clear_fields=["budget_per_person_fen"], memory_enabled=True),
+            model=self.model(),
         )
         self.assertIsNone(cleared.conditions.budget_per_person_fen)
         self.assertEqual(cleared.conditions.radius_m, 900)
         # 下一轮省略 memory_enabled 时静默关闭记忆，条件回到显式值。
-        without_memory = await run_turn(store3, client3, self.request(conditions=DecisionRequest(people=3)))
+        without_memory = await run_turn(
+            store3, client3, self.request(conditions=DecisionRequest(people=3)), model=self.model(),
+        )
         self.assertEqual(without_memory.memory, [])
         self.assertIsNone(without_memory.conditions.budget_per_person_fen)
         self.assertIsNone(without_memory.conditions.radius_m)

@@ -7,6 +7,7 @@ from pathlib import Path
 import redis
 
 from app.agent.mysql_session import MySQLSessionStore
+from app.agent.trace_store import MySQLTraceStore
 from app.cache import ShopCache
 from app.config import settings
 from app.database import Database
@@ -24,6 +25,7 @@ class Service:
         self.agent_sessions = MySQLSessionStore(
             Database(pool_timeout=0, hide_parameters=True), lock_probe=self.db,
         )
+        self.agent_traces = MySQLTraceStore(Database(hide_parameters=True))
         self.redis = redis.Redis(host=settings.redis_host, port=settings.redis_port,
                                  password=settings.redis_password, db=settings.redis_database,
                                  decode_responses=True, socket_connect_timeout=5, socket_timeout=5)
@@ -55,6 +57,7 @@ class Service:
         self.cache.close()
         self.redis.close()
         self.agent_sessions.db.engine.dispose()
+        self.agent_traces.db.engine.dispose()
         self.db.engine.dispose()
 
     def _maintain(self):
@@ -67,6 +70,7 @@ class Service:
                 if time.monotonic() >= next_session_prune:
                     next_session_prune = time.monotonic() + 60
                     self.agent_sessions.prune_expired()
+                    self.agent_traces.prune_expired()
                 self.stopped.wait(1)
             except Exception:
                 log.exception('LocalLife background work will retry')

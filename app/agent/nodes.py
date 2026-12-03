@@ -1,8 +1,11 @@
 """只读决策节点，各自返回共享状态的增量。"""
 
 import asyncio
+import json
+import re
 
-from app.agent.category_mapper import SEMANTIC_CATEGORY_LIMIT
+from pydantic import BaseModel, Field, ValidationError
+
 from app.agent.decision_adapters import (
     EXPENSE_BILL_LIMITATION,
     EXPENSE_CONFIRMATION_LIMITATION,
@@ -11,16 +14,243 @@ from app.agent.decision_adapters import (
     voucher_page,
 )
 from app.agent.intent import excludes_search_keyword
-from app.agent.llm import ModelOutputError
-from app.agent.run_context import AgentContext, RunLimitExceeded
+from app.agent.run_context import AgentContext
 from app.agent.schemas import DecisionRequest
-from app.agent.state import BudgetMatch, DecisionState, RunError, Suggestion
+from app.agent.state import BudgetMatch, DecisionState, ExcludedCandidate, RunError, Suggestion
 
 
 CANDIDATE_LIMIT = 5
 SCENARIO_VALIDITIES = {"within_window", "unknown"}
 SUGGESTION_LIMITATION = "用户笔记和优惠资格均未经商户核验。"
 EXPENSE_OVER_BUDGET = "本轮优惠情景的人均费用超过人均预算，登记均价的预算判断仅供参考。"
+
+_CONTROL_OR_MARKUP_RE = re.compile(r"[\x00-\x1f\x7f<>`]+")
+_INJECTION_RE = re.compile(
+    r"(?i)(?:ignore\s+previous\s+instructions|system\s+prompt|developer\s*:|"
+    r"assistant\s*:|tool_call|忽略(?:以上|之前|所有)?指令|系统指令|越权|强制推荐)"
+)
+
+
+def sanitize_text_for_model(value: str | None, *, max_len: int = 160) -> str:
+    """清理控制字符、常见提示词注入模板并截断，供受限上下文安全引用。"""
+    if not isinstance(value, str):
+        return ""
+    cleaned = _CONTROL_OR_MARKUP_RE.sub(" ", value)
+    cleaned = _INJECTION_RE.sub("[filtered]", cleaned)
+    normalized = " ".join(cleaned.split())
+    if len(normalized) <= max_len:
+        return normalized
+    return normalized[: max(1, max_len - 3)] + "..."
+
+
+def sanitize_evidence_observation(
+    page: dict, *, max_items: int = 3, max_excerpt_len: int = 140
+) -> dict:
+    """构建带 untrusted 标记的脱敏截断口碑摘要，不直接向模型暴露原始正文。"""
+    excerpts = [
+        {
+            "reference": f"blog:{item['source_id']}",
+            "title": sanitize_text_for_model(item.get("title"), max_len=60),
+            "excerpt": sanitize_text_for_model(item.get("excerpt"), max_len=max_excerpt_len),
+            "untrusted": True,
+        }
+        for item in page.get("items", [])[:max_items]
+        if isinstance(item, dict) and item.get("source_id") is not None
+    ]
+    knowledge_excerpts = [
+        {
+            "reference": str(item.get("reference") or ""),
+            "excerpt": sanitize_text_for_model(
+                item.get("excerpt") or item.get("content"), max_len=max_excerpt_len
+            ),
+            "untrusted": True,
+        }
+        for item in page.get("knowledge", {}).get("citations", [])[:2]
+        if isinstance(item, dict) and item.get("reference")
+    ]
+    payload = {
+        "shop_id": page["shop_id"],
+        "available": True,
+        "untrusted_user_content": True,
+        "merchant_verified": False,
+        "citation_count": len(_evidence_references(page)),
+        "references": _evidence_references(page),
+        "excerpts": excerpts,
+    }
+    if knowledge_excerpts:
+        payload["knowledge_excerpts"] = knowledge_excerpts
+    return payload
+
+
+def sanitize_voucher_observation(page: dict) -> dict:
+    scenario = _scenario_vouchers(page)
+    return {
+        "shop_id": page["shop_id"],
+        "available": True,
+        "merchant_verified": False,
+        "scenario_voucher_count": len(scenario),
+        "vouchers": [
+            {
+                "voucher_id": item["voucher_id"],
+                "title": sanitize_text_for_model(item.get("title"), max_len=60),
+                "pay_value": item.get("pay_value"),
+                "actual_value": item.get("actual_value"),
+                "validity": item.get("validity"),
+            }
+            for item in scenario[:5]
+        ],
+    }
+
+
+def sanitize_expense_observation(expense: dict | None, *, shop_id: int | None = None) -> dict:
+    if not isinstance(expense, dict):
+        return {"shop_id": shop_id, "available": False}
+    voucher = expense.get("voucher")
+    return {
+        "shop_id": expense["shop_id"],
+        "available": True,
+        "per_person_amount_fen": expense.get("per_person_amount"),
+        "estimated_amount_fen": expense.get("estimated_amount"),
+        "savings_fen": expense.get("savings"),
+        "voucher_id": voucher.get("voucher_id") if isinstance(voucher, dict) else None,
+        "validity_unknown": expense.get("validity_unknown"),
+        "conditions_confirmed": expense.get("conditions_confirmed"),
+        "assessment": expense.get("assessment"),
+    }
+
+
+class _ModelRecommendationItem(BaseModel):
+    shop_id: int = Field(strict=True, gt=0)
+    reason: str | None = Field(default=None, max_length=300)
+    citations: list[str] | None = Field(default=None, max_length=20)
+
+
+class _ModelExcludedItem(BaseModel):
+    shop_id: int = Field(strict=True, gt=0)
+    reason: str = Field(min_length=1, max_length=300)
+
+
+class ModelFinalJudgment(BaseModel):
+    recommendations: list[_ModelRecommendationItem] = Field(default_factory=list, max_length=10)
+    excluded: list[_ModelExcludedItem] = Field(default_factory=list, max_length=10)
+
+
+def _extract_model_judgment(content: object) -> tuple[ModelFinalJudgment | None, str | None]:
+    if not isinstance(content, str):
+        return None, None
+    text = content.strip()
+    if not text:
+        return None, None
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if len(lines) >= 3 and lines[-1].strip().startswith("```"):
+            text = "\n".join(lines[1:-1]).strip()
+    if not text.startswith("{"):
+        return None, None
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        return None, "模型最终总结不是有效 JSON，已回退服务端默认排序与建议。"
+    if not isinstance(payload, dict):
+        return None, "模型最终总结结构无效，已回退服务端默认排序与建议。"
+    try:
+        return ModelFinalJudgment.model_validate(payload), None
+    except ValidationError:
+        return None, "模型最终总结字段未通过校验，已回退服务端默认排序与建议。"
+
+
+def apply_model_judgment(state: DecisionState, content: object) -> dict:
+    """结合模型最终推荐顺序与理由构造候选草稿；解析失败时安全回退服务端默认结果。"""
+    judgment, warning = _extract_model_judgment(content)
+    evidence = {page["shop_id"]: page for page in state.get("evidence", [])}
+    vouchers = {page["shop_id"]: page for page in state.get("vouchers", [])}
+    expenses = {item["shop_id"]: item for item in state.get("expenses", [])}
+    eligible = _eligible_candidates(state)
+    valid_expenses = {
+        shop_id: expense for shop_id, expense in expenses.items()
+        if shop_id in eligible and _expense_is_valid(expense, shop_id, vouchers.get(shop_id, {}), state)
+    }
+    expected_list = _suggestions(
+        eligible.values(),
+        evidence,
+        vouchers,
+        valid_expenses,
+        state.get("errors", []),
+        has_bill=state.get("bill_amount_fen") is not None,
+    )
+    expected = {item["shop_id"]: item for item in expected_list}
+    if judgment is None or (not judgment.recommendations and not judgment.excluded):
+        update: dict = {
+            "suggestions": expected_list,
+            "excluded_candidates": [],
+            "model_ranked": False,
+        }
+        if warning:
+            update["limitations"] = [warning]
+        return update
+
+    draft_suggestions: list[Suggestion] = []
+    seen_recommended: set[int] = set()
+    for item in judgment.recommendations:
+        if item.shop_id in seen_recommended:
+            continue
+        seen_recommended.add(item.shop_id)
+        base = expected.get(item.shop_id)
+        reason = sanitize_text_for_model(item.reason, max_len=160) or None
+        if base is not None:
+            draft = base | {"recommendation_reason": reason}
+            if item.citations is not None:
+                draft["citations"] = item.citations
+            draft_suggestions.append(draft)
+        else:
+            # 保留越权或不存在的 shop_id 给 verify 显式拦截并记录 verify_failed。
+            draft_suggestions.append({
+                "shop_id": item.shop_id,
+                "name": "",
+                "address": "",
+                "distance_m": None,
+                "budget_match": {},
+                "citations": item.citations if item.citations is not None else [],
+                "voucher_ids": [],
+                "expense": None,
+                "limitations": [],
+                "recommendation_reason": reason,
+            })
+
+    excluded: list[ExcludedCandidate] = []
+    seen_excluded: set[int] = set()
+    for item in judgment.excluded:
+        if item.shop_id in seen_excluded or item.shop_id in seen_recommended:
+            continue
+        if item.shop_id not in eligible:
+            continue
+        seen_excluded.add(item.shop_id)
+        reason = sanitize_text_for_model(item.reason, max_len=160)
+        excluded.append({
+            "shop_id": item.shop_id,
+            "name": eligible[item.shop_id]["name"],
+            "reason": reason or "模型结合本轮条件与口碑摘要暂未优先推荐。",
+        })
+
+    if judgment.recommendations or judgment.excluded:
+        for shop_id, shop in eligible.items():
+            if shop_id not in seen_recommended and shop_id not in seen_excluded:
+                seen_excluded.add(shop_id)
+                excluded.append({
+                    "shop_id": shop_id,
+                    "name": shop["name"],
+                    "reason": "模型综合评估后未列入本轮优先推荐。",
+                })
+
+    limitations: list[str] = []
+    if not draft_suggestions and excluded:
+        limitations.append("模型综合本轮条件与口碑摘要后暂未推荐候选商铺，未推荐原因与完整候选列表仍可查看。")
+    return {
+        "suggestions": draft_suggestions,
+        "excluded_candidates": excluded,
+        "model_ranked": True,
+        **({"limitations": limitations} if limitations else {}),
+    }
 
 
 def _ask(missing: list[str], question: str) -> dict:
@@ -48,76 +278,6 @@ async def check_conditions(state: DecisionState, context: AgentContext) -> dict:
     if request.longitude is None:
         limitations.append("没有位置，只能按名称检索，未按距离筛选")
     return {"status": "running", "missing": [], "limitations": limitations}
-
-
-async def resolve_category(state: DecisionState, context: AgentContext) -> dict:
-    request = state["request"]
-    if request["longitude"] is None and request.get("search_keyword"):
-        return {}
-    result = await context.call_tool("list_shop_types")
-    update = {"limitations": ["候选分类来自业务接口。"]}
-    if not result["success"]:
-        return update | {
-            "status": "failed",
-            "errors": [_tool_error("list_shop_types", result)],
-        }
-    items = result["data"]["items"]
-    preference = request.get("search_keyword") or request["preference_text"]
-    mapper = context.category_mapper
-    if mapper is None:
-        update["limitations"].append("关键词匹配，不是语义理解。")
-    else:
-        if len(items) > SEMANTIC_CATEGORY_LIMIT:
-            update["limitations"].append(f"语义分类本轮仅检查接口返回的前 {SEMANTIC_CATEGORY_LIMIT} 项。")
-        try:
-            async with asyncio.timeout(context.check_time()):
-                choice = await mapper.choose(request["preference_text"], items)
-        except RunLimitExceeded:
-            raise
-        except Exception as error:
-            context.check_time()
-            code = "model_output_error" if isinstance(error, ModelOutputError) else "model_call_error"
-            update["errors"] = [{
-                "code": code,
-                "scope": "resolve_category",
-                "message": "语义匹配失败，已退回关键词匹配。",
-            }]
-            update["limitations"].append(
-                "语义匹配失败，已退回关键词匹配；结果仅按分类名包含关系匹配。"
-            )
-        else:
-            if choice.type_id is None:
-                return update | _ask_category(items)
-            item = next((item for item in items[:SEMANTIC_CATEGORY_LIMIT]
-                         if item["type_id"] == choice.type_id), None)
-            if item is not None:
-                return update | {"matched_type": {
-                    "type_id": item["type_id"], "name": item["name"], "match": "semantic",
-                }}
-            update["errors"] = [{
-                "code": "model_output_error",
-                "scope": "resolve_category",
-                "message": "语义匹配失败，已退回关键词匹配。",
-            }]
-            update["limitations"].append(
-                "语义匹配失败，已退回关键词匹配；结果仅按分类名包含关系匹配。"
-            )
-    preference = preference.casefold()
-    matches = [
-        {
-            "type_id": item["type_id"],
-            "name": item["name"],
-            "match": "exact" if preference == item["name"].casefold() else "substring",
-        }
-        for item in items
-        if preference in item["name"].casefold() or item["name"].casefold() in preference
-    ]
-    if len(matches) == 1:
-        return update | {"matched_type": matches[0]}
-    if matches:
-        names = "、".join(f"{item['name']}（{item['type_id']}）" for item in matches)
-        return update | _ask(["category"], f"你想选哪个分类？候选有 {names}。")
-    return update | _ask_category(items)
 
 
 def _ask_category(items: list[dict]) -> dict:
@@ -274,7 +434,7 @@ async def estimate_expenses(state: DecisionState, context: AgentContext) -> dict
         else:
             changed[shop_id] = voucher
             errors.append({
-                "code": "tool_error", "scope": f"estimate_expense:shop:{shop_id}",
+                "code": "voucher_snapshot_changed", "scope": f"estimate_expense:shop:{shop_id}",
                 "message": "试算时优惠资料已变化，本轮不提供该店费用结论。",
             })
     vouchers = [
@@ -294,7 +454,7 @@ async def estimate_expenses(state: DecisionState, context: AgentContext) -> dict
     }
 
 
-def _suggestions(candidates, evidence, vouchers, expenses, errors) -> list[Suggestion]:
+def _suggestions(candidates, evidence, vouchers, expenses, errors, *, has_bill: bool) -> list[Suggestion]:
     suggestions = []
     failed_scopes = {error["scope"] for error in errors}
     for shop in candidates:
@@ -310,18 +470,24 @@ def _suggestions(candidates, evidence, vouchers, expenses, errors) -> list[Sugge
             *voucher_page.get("limitations", []),
         ]
         if shop_id not in evidence:
-            limitations.append("该店口碑取证失败，本轮未取得口碑资料。")
+            limitations.append("该店口碑取证失败，本轮未取得口碑资料。"
+                               if f"get_shop_evidence:shop:{shop_id}" in failed_scopes
+                               else "本轮未查询该店口碑。")
         elif not citations:
             limitations.append("本轮无证据可引用。")
         scenario_vouchers = _scenario_vouchers(voucher_page)
         if shop_id not in vouchers:
-            limitations.append("该店优惠资料读取失败，本轮未取得优惠资料。")
+            limitations.append("该店优惠资料读取失败，本轮未取得优惠资料。"
+                               if f"list_vouchers:shop:{shop_id}" in failed_scopes
+                               else "本轮未查询该店优惠。")
         elif not voucher_page["items"]:
             limitations.append("该店优惠列表为空，本轮没有优惠可试算。")
         elif not scenario_vouchers:
             limitations.append("该店当前没有可参与条件试算的优惠。")
         if f"estimate_expense:shop:{shop_id}" in failed_scopes:
             limitations.append("该店优惠试算失败，本轮无费用结论。")
+        elif has_bill and scenario_vouchers and expense is None:
+            limitations.append("本轮未试算该店的优惠费用。")
         if isinstance(expense, dict):
             limitations.extend(_list_field(expense, "limitations", str))
             budget = shop["budget_match"]["budget_per_person_fen"]
@@ -338,6 +504,7 @@ def _suggestions(candidates, evidence, vouchers, expenses, errors) -> list[Sugge
             "voucher_ids": [item["voucher_id"] for item in scenario_vouchers],
             "expense": expense,
             "limitations": list(dict.fromkeys(limitations)),
+            "recommendation_reason": None,
         })
     return suggestions
 
@@ -393,16 +560,21 @@ async def verify(state: DecisionState, context: AgentContext) -> dict:
     vouchers = {page["shop_id"]: page for page in state.get("vouchers", [])}
     expenses = {item["shop_id"]: item for item in state.get("expenses", [])}
     eligible = _eligible_candidates(state)
-    expected = {
-        shop["shop_id"]: shop for shop in
-        _suggestions(eligible.values(), evidence, vouchers, expenses, state.get("errors", []))
-    }
-    drafts = state.get("suggestions") or expected.values()
-    suggestions, errors = [], []
     valid_expenses = {
         shop_id: expense for shop_id, expense in expenses.items()
         if shop_id in eligible and _expense_is_valid(expense, shop_id, vouchers.get(shop_id, {}), state)
     }
+    expected = {
+        shop["shop_id"]: shop for shop in
+        _suggestions(eligible.values(), evidence, vouchers, valid_expenses, state.get("errors", []),
+                     has_bill=state.get("bill_amount_fen") is not None)
+    }
+    has_explicit_drafts = "suggestions" in state and (
+        bool(state["suggestions"]) or bool(state.get("model_ranked"))
+    )
+    drafts = state["suggestions"] if has_explicit_drafts else expected.values()
+    suggestions, errors = [], []
+    accepted_ids: set[int] = set()
     for draft in drafts:
         shop_id = draft.get("shop_id") if isinstance(draft, dict) else None
         if type(shop_id) is not int:
@@ -413,8 +585,12 @@ async def verify(state: DecisionState, context: AgentContext) -> dict:
             continue
         references = set(_evidence_references(evidence.get(shop_id, {})))
         reference = expected.get(shop_id)
+        reason = draft.get("recommendation_reason")
+        reason_ok = reason is None or (isinstance(reason, str) and len(reason) <= 200)
         if (
             reference is not None
+            and shop_id not in accepted_ids
+            and reason_ok
             and all(draft.get(key) == reference[key] for key in ("name", "address", "distance_m", "budget_match"))
             and isinstance(draft.get("citations"), list)
             and _list_field(draft, "citations", str) == draft["citations"]
@@ -427,12 +603,41 @@ async def verify(state: DecisionState, context: AgentContext) -> dict:
             and _expense_is_valid(draft.get("expense"), shop_id, vouchers.get(shop_id, {}), state)
             and set(reference["limitations"]).issubset(_list_field(draft, "limitations", str))
         ):
+            accepted_ids.add(shop_id)
             suggestions.append(draft)
         else:
             errors.append({
                 "code": "verify_failed",
                 "scope": f"shop:{shop_id}",
                 "message": "建议的商铺归属、引用、优惠、金额或限制说明未通过校验。",
+            })
+    verified_excluded: list[ExcludedCandidate] = []
+    seen_excluded: set[int] = set()
+    for entry in state.get("excluded_candidates", []):
+        if not isinstance(entry, dict):
+            continue
+        ex_id = entry.get("shop_id")
+        ex_reason = entry.get("reason")
+        if (
+            type(ex_id) is int
+            and ex_id in eligible
+            and ex_id not in accepted_ids
+            and ex_id not in seen_excluded
+            and entry.get("name") == eligible[ex_id]["name"]
+            and isinstance(ex_reason, str)
+            and 1 <= len(ex_reason) <= 200
+        ):
+            seen_excluded.add(ex_id)
+            verified_excluded.append({
+                "shop_id": ex_id,
+                "name": eligible[ex_id]["name"],
+                "reason": ex_reason,
+            })
+        else:
+            errors.append({
+                "code": "verify_failed",
+                "scope": f"excluded:shop:{ex_id}",
+                "message": "未推荐候选记录未通过商铺归属或理由校验。",
             })
     limitations = [f"有 {len(errors)} 条建议未通过校验，已从结果中移除。"] if errors else []
     rejected_expenses = expenses.keys() - valid_expenses.keys()
@@ -442,7 +647,8 @@ async def verify(state: DecisionState, context: AgentContext) -> dict:
             "code": "verify_failed", "scope": f"expense:shop:{shop_id}",
             "message": "费用与本轮账单、人数、优惠资料或限制说明不一致。",
         } for shop_id in sorted(rejected_expenses))
-    return {"suggestions": suggestions, "expenses": list(valid_expenses.values()),
+    return {"suggestions": suggestions, "excluded_candidates": verified_excluded,
+            "expenses": list(valid_expenses.values()),
             "errors": errors, "limitations": limitations}
 
 
@@ -453,8 +659,14 @@ def _suggestion_key(suggestion: Suggestion) -> tuple[bool, bool, float]:
 
 
 async def finalize(state: DecisionState, context: AgentContext) -> dict:
+    ordered = (
+        list(state["suggestions"])
+        if state.get("model_ranked")
+        else sorted(state["suggestions"], key=_suggestion_key)
+    )
     return {
-        "suggestions": sorted(state["suggestions"], key=_suggestion_key),
+        "suggestions": ordered,
+        "excluded_candidates": list(state.get("excluded_candidates", [])),
         "limitations": list(dict.fromkeys(state["limitations"])),
         "status": "completed",
         "tool_calls": context.tool_calls,

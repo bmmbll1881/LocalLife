@@ -1,6 +1,5 @@
-"""决策图与 Supervisor 图共用的节点绑定。"""
+"""Agent 图共用的节点绑定。"""
 
-from langgraph.graph import END, START, StateGraph
 from langgraph.types import Overwrite
 
 from app.agent.run_context import AgentContext, RunLimitExceeded, ToolAuthorizationError
@@ -31,21 +30,3 @@ def bind_node(node, context: AgentContext, *, overwrite_limitations: bool = Fals
         }
 
     return bound
-
-
-def add_pipeline(graph: StateGraph, nodes, context: AgentContext) -> None:
-    def next_step(state: DecisionState) -> str:
-        return "continue" if state["status"] == "running" else "stop"
-
-    names = [node.__name__ for node in nodes]
-    for node in nodes:
-        graph.add_node(
-            node.__name__,
-            bind_node(node, context, overwrite_limitations=node.__name__ == "finalize"),
-        )
-    graph.add_edge(START, names[0])
-    for current, following in zip(names, names[1:]):
-        graph.add_conditional_edges(
-            current, next_step, {"continue": following, "stop": END}
-        )
-    graph.add_edge(names[-1], END)
