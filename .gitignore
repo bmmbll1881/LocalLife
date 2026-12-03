@@ -14,5 +14,4 @@ dist/
 .env.*
 !.env.example
 reports/*.xml
-reports/agent-tutorial/
 .serena/

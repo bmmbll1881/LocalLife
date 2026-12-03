@@ -31,7 +31,7 @@ flowchart LR
 
 ## 已实现能力
 
-- **Agent 编排**。提供 LangGraph **`single_agent`**（单共享上下文并行只读工具循环）与 **`multi_agent`**（总控通过结构化 `delegate(task, tools)` 调度深度上限 1 的并行只读子 Agent，确定性顺序合并）双模式实现。**模式由部署灰度决定**（`LOCALLIFE_AGENT_ORCHESTRATION`），会话首次落库后锁定，客户端不能选择或切换。模型读取本轮条件、脱敏截断后标注 `untrusted=true` 的口碑摘要与优惠规则，参与工具选择、推荐排序（`recommendation_reason`）与可选剔除理由（`excluded_candidates`），再由服务端严格核验商铺归属、引用、券 ID 与整数分费用；全链路已接入独立短事务持久化追踪（`tb_agent_trace` / `tb_agent_trace_step` / `GET /api/agent/traces/{trace_id}`）。
+- **Agent 编排**。提供 LangGraph **`single_agent`**（单共享上下文并行只读工具循环）与 **`multi_agent`**（总控通过结构化 `delegate(task, tools)` 调度深度上限 1 的并行只读子 Agent，确定性顺序合并）双模式实现。**模式由部署灰度决定**（`LOCALLIFE_AGENT_ORCHESTRATION`，默认 `single_agent`），会话首次落库后锁定，客户端不能选择或切换；`multi_agent` 等数据规模上来后再启用，条件见[编排模式与灰度策略](#编排模式与灰度策略)。模型读取本轮条件、脱敏截断后标注 `untrusted=true` 的口碑摘要与优惠规则，参与工具选择、推荐排序（`recommendation_reason`）与可选剔除理由（`excluded_candidates`），再由服务端严格核验商铺归属、引用、券 ID 与整数分费用；全链路已接入独立短事务持久化追踪（`tb_agent_trace` / `tb_agent_trace_step` / `GET /api/agent/traces/{trace_id}`）。
   双模式下，若模型在尚未取得检索结果且没有候选分类时提前结束，允许受同一预算约束的有界纠正重试（最多 2 次）；预算耗尽或连续两次委派没有新数据时，带缺失说明收尾并保留已核验的部分结果。
 - **业务出处和权限**。六类只读工具使用调用用户的身份访问业务 API。商铺均价、笔记、优惠与文档各带出处。服务端按商铺和资料权限绑定 Youju 知识库与文档，回查可核对原文和运行记录。知识库拒答、超时或不可用时保留本地笔记。
 - **确定性费用和多轮状态**。费用按整数分计算并标注使用假设。MySQL 持久化会话轮次和幂等回执，支持相同账号继续会话。可选长期记忆按用户隔离，用户可查看、删除及关闭。
@@ -171,6 +171,13 @@ Agent 跳过按登记均价已超预算商铺的取券和试算。每次试算�
 
 未上架、未开始或已过期的资料不计算为可用优惠；有效期缺失时仅可返回带限制的假设。`transactionPerformed` 始终为 false。普通资料本身的消费限制仍须核实，Agent 不得擅自把条件假设说成事实。
 
+## 编排模式与灰度策略
+
+- **默认 `single_agent`**。延迟、模型调用与 token 成本最低，当前 6 个标准场景全部通过。
+- **`multi_agent` 暂不默认启用**，只按发布灰度小流量验证（建议 5–10%）。当前数据规模（3 个候选商铺）下，它的通过率与 `single_agent` 相同，平均延迟约为 3.7 倍。
+- **更大规模数据再启用**：等候选商铺明显增多（建议 ≥8 家），或取证、查券能真正并行扇出时，再评估把默认切到 `multi_agent`。切换前需同时满足：通过率不低于 `single_agent`、P95 延迟不超过 `single_agent` 的 1.5 倍、`delegate_no_progress` 与预算停止占比接近 0。
+- **切换与回退方式**：修改部署配置 `LOCALLIFE_AGENT_ORCHESTRATION` 并重启；进行中的会话按首轮模式跑完，不中途切换。
+
 ## 验收与复现
 
 | 证据 | 实际覆盖 |
@@ -185,7 +192,7 @@ Agent 跳过按登记均价已超预算商铺的取券和试算。每次试算�
 | `single_agent` | **6/6 (100%)** | 2432 / 5417 / 2718.2ms | 23 | 26 / 0 | 28937 / 836 | **100%** |
 | `multi_agent` | **6/6 (100%)** | 8666 / 23589 / 9961.3ms | 61 | 29 / 25 | 58544 / 4140 | **100%** |
 
-> 两种模式通过率相同；`multi_agent` 平均延迟约为 `single_agent` 的 3.7 倍、模型调用 2.7 倍、输出 token 5 倍。因此在当前数据规模下默认 `single_agent`，`multi_agent` 仅做灰度验证；确定性评测（`ScriptedDecisionModel`）同样 6/6、追踪 100%，可离线复现。
+> 两种模式通过率相同；`multi_agent` 平均延迟约为 `single_agent` 的 3.7 倍、模型调用 2.7 倍、输出 token 5 倍。默认与切换条件见[编排模式与灰度策略](#编排模式与灰度策略)；确定性评测（`ScriptedDecisionModel`）同样 6/6、追踪 100%，可离线复现。
 > 手工联调（可选，需真实账号与外部依赖）：`uv run --locked python -m scripts.check_agent_evidence` 检查业务来源；`uv run --locked python -m scripts.check_youju_live --output <临时路径>` 检查 Youju 知识证据（需配置 `LOCALLIFE_RAG_MCP_*`）。
 
 从根目录运行检查与复现命令：
