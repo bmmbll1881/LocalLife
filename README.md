@@ -176,16 +176,16 @@ Agent 跳过按登记均价已超预算商铺的取券和试算。每次试算�
 | 证据 | 实际覆盖 |
 | --- | --- |
 | [业务验收](reports/acceptance-results.json) | **111/111**，0 失败，133 条清理记录。真实 MySQL、命名空间隔离的 Windows Redis、FastAPI ASGI。记录时间 `2026-12-02T14:43:09.147476`，报告 LF 归一后 SHA256 为 `bef67e38b0c2815ac0ada964d8b74cba8f41fbedc00a543b8dc0664d42b9f29a`（本轮回归保持原样未修改）。 |
-| [Agent 双模式评测](reports/agent-eval/orchestration-eval.json) | 每个模式独立启动实例，覆盖 6 个标准场景（`simple_nearby` / `multi_shop_voucher_expense` / `missing_input` / `budget_exceeded` / `multi_turn_locked_mode` / `idempotent_replay`），结合隔离 MySQL（含 5 条迁移版本至 `20261203-agent-trace`）与临时无盘 Redis 验证追踪完整性；`ScriptedDecisionModel` 结果可离线复现。 |
+| [Agent 双模式评测](reports/agent-eval/orchestration-eval.json) | 每个模式独立启动实例，覆盖 6 个标准场景（`simple_nearby` / `multi_shop_voucher_expense` / `missing_input` / `budget_exceeded` / `multi_turn_locked_mode` / `idempotent_replay`），结合隔离 MySQL（含 5 条迁移版本至 `20261203-agent-trace`）与临时无盘 Redis 验证追踪完整性；实时结果与可离线复现的 `ScriptedDecisionModel` 结果均为 6/6。 |
 
-**`single_agent` vs `multi_agent` 确定性对照**（每个模式 6 例）：
+**`single_agent` vs `multi_agent` 实时对照**（`qwen3.7-flash`，每模式独立实例、各 6 例，2026-12-03，0 限流 / 0 重试）：
 
-| 编排模式 | 通过率 | 模型调用 | 工具调用 | 委派次数 | 追踪完整率 |
-| --- | --- | --- | --- | --- | --- |
-| `single_agent` | **6/6 (100%)** | 21 | 34 | 0 | **100%** |
-| `multi_agent` | **6/6 (100%)** | 45 | 34 | 17 | **100%** |
+| 编排模式 | 通过率 | P50 / P95 / 平均 | 模型调用 | 工具 / 委派 | Tokens (In / Out) | 追踪完整率 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `single_agent` | **6/6 (100%)** | 2432 / 5417 / 2718.2ms | 23 | 26 / 0 | 28937 / 836 | **100%** |
+| `multi_agent` | **6/6 (100%)** | 8666 / 23589 / 9961.3ms | 61 | 29 / 25 | 58544 / 4140 | **100%** |
 
-> 实时模型对照需自行配置模型与限流，结果受上游速率限制影响，不纳入仓库证据；仓库只保留可离线复现的确定性报告。
+> 两种模式通过率相同；`multi_agent` 平均延迟约为 `single_agent` 的 3.7 倍、模型调用 2.7 倍、输出 token 5 倍。因此在当前数据规模下默认 `single_agent`，`multi_agent` 仅做灰度验证；确定性评测（`ScriptedDecisionModel`）同样 6/6、追踪 100%，可离线复现。
 > 手工联调（可选，需真实账号与外部依赖）：`uv run --locked python -m scripts.check_agent_evidence` 检查业务来源；`uv run --locked python -m scripts.check_youju_live --output <临时路径>` 检查 Youju 知识证据（需配置 `LOCALLIFE_RAG_MCP_*`）。
 
 从根目录运行检查与复现命令：
