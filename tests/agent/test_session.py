@@ -423,9 +423,10 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
             store, client,
             self.request(conditions=DecisionRequest(people=2, preference_text="火锅")),
             model=self.model(),
-            budget=RunBudget(max_tool_calls=1),
+            allowed_tools=frozenset(),
         )
         self.assertEqual(turn.decision["status"], "failed")
+        self.assertEqual(turn.decision["errors"][0]["code"], "tool_forbidden")
         state = await self.state(store)
         self.assertEqual(len(state.turns), 1)
         self.assertEqual(state.turns[0].status, "failed")
@@ -673,7 +674,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
             store2, client2,
             self.request(conditions=DecisionRequest(people=2, preference_text="火锅")),
             model=self.model(),
-            budget=RunBudget(max_tool_calls=1),
+            allowed_tools=frozenset(),
         )
         self.assertEqual(first_fail.decision["status"], "failed")
         with self.assertRaises(SessionLimitExceeded) as raised2:

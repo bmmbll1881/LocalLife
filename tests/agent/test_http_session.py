@@ -115,7 +115,7 @@ def test_http_default_uses_model_tools_and_replays(client, monkeypatch):
     model = ToolModel()
     monkeypatch.setattr(main.app.state, "agent_model", model)
     headers = ALICE | {"Idempotency-Key": "default-agent"}
-    body = {"orchestration": "single_agent", "conditions": {"people": 2, "preference_text": "火锅"}}
+    body = {"conditions": {"people": 2, "preference_text": "火锅"}}
     first = client.post(PATH, headers=headers, json=body)
     result = data(first)
     assert result["orchestration"] == "single_agent"
@@ -129,7 +129,7 @@ def test_http_default_uses_model_tools_and_replays(client, monkeypatch):
 def test_http_default_without_model_returns_503(client):
     response = client.post(
         PATH, headers=ALICE,
-        json={"orchestration": "single_agent", "conditions": {"people": 2, "preference_text": "火锅"}},
+        json={"conditions": {"people": 2, "preference_text": "火锅"}},
     )
     assert_error(response, 503)
     assert response.headers["X-LocalLife-Agent-Error"] == "model_unavailable"
@@ -137,31 +137,30 @@ def test_http_default_without_model_returns_503(client):
 
 @pytest.mark.parametrize("headers", [{}, {"Authorization": "invalid"}])
 def test_requires_login(client, headers):
-    assert_error(client.post(PATH, json={"orchestration": "single_agent", "conditions": {"people": 2}},
+    assert_error(client.post(PATH, json={"conditions": {"people": 2}},
                              headers=headers), 401)
 
 
 @pytest.mark.parametrize("body", [
-    {"user_id": 2, "orchestration": "single_agent", "conditions": {"people": 2}},
-    {"token": "token-b", "orchestration": "single_agent", "conditions": {"people": 2}},
-    {"orchestration": "single_agent", "conditions": {"people": "2"}},
-    {"orchestration": "single_agent", "text": "火锅", "conditions": {"people": 2}},
-    {"orchestration": "single_agent", "location": [120, 30], "conditions": {"people": 2}},
-    {"orchestration": "single_agent", "session_id": "   ", "conditions": {}},
-    {"orchestration": "single_agent", "bill_amount_fen": 20.5},
-    {"conditions": {"people": 2}},
+    {"user_id": 2, "conditions": {"people": 2}},
+    {"token": "token-b", "conditions": {"people": 2}},
+    {"conditions": {"people": "2"}},
+    {"text": "火锅", "conditions": {"people": 2}},
+    {"location": [120, 30], "conditions": {"people": 2}},
+    {"session_id": "   ", "conditions": {}},
+    {"bill_amount_fen": 20.5},
+    # 编排模式由服务端灰度配置决定，客户端传入该字段视为未知字段。
+    {"orchestration": "single_agent", "conditions": {"people": 2}},
+    {"orchestration": "multi_agent", "conditions": {"people": 2}},
     {"orchestration": "agent", "conditions": {"people": 2}},
-    {"orchestration": "pipeline", "conditions": {"people": 2}},
-    {"orchestration": "supervisor", "conditions": {"people": 2}},
-    {"orchestration": "model_planner", "conditions": {"people": 2}},
-    {},
+    {"clear_fields": ["nope"]},
 ])
 def test_validates_body(client, body):
     assert_error(client.post(PATH, json=body, headers=ALICE), 422)
 
 
 def test_two_turns_and_user_isolation(model_client, svc):
-    first = data(model_client.post(PATH, headers=ALICE, json={"orchestration": "single_agent", "conditions": {"people": 2}}))
+    first = data(model_client.post(PATH, headers=ALICE, json={"conditions": {"people": 2}}))
     assert first["turn_index"] == 1
     assert first["decision"]["status"] == "needs_input"
     assert "preference_text" in first["decision"]["missing"]
@@ -169,7 +168,6 @@ def test_two_turns_and_user_isolation(model_client, svc):
     svc.redis.lookups.clear()
     second = data(model_client.post(PATH, headers=ALICE, json={
         "session_id": session_id, "conditions": {"preference_text": "火锅"},
-        "orchestration": "single_agent",
     }))
     assert second["turn_index"] == 2
     assert second["conditions"]["people"] == 2
@@ -178,7 +176,7 @@ def test_two_turns_and_user_isolation(model_client, svc):
     # 一次入口鉴权，以及名称检索一次 Token 校验。
     assert svc.redis.lookups == ["login:token:token-a"] * 2
 
-    other = data(model_client.post(PATH, headers=BOB, json={"orchestration": "single_agent"} | {
+    other = data(model_client.post(PATH, headers=BOB, json={} | {
         "session_id": session_id, "conditions": {"preference_text": "火锅"},
     }))
     assert other["turn_index"] == 1
@@ -186,7 +184,7 @@ def test_two_turns_and_user_isolation(model_client, svc):
     assert "people" in other["decision"]["missing"]
 
     svc.redis.lookups.clear()
-    other_next = data(model_client.post(PATH, headers=BOB, json={"orchestration": "single_agent"} | {
+    other_next = data(model_client.post(PATH, headers=BOB, json={} | {
         "session_id": session_id, "conditions": {"people": 4},
     }))
     assert other_next["turn_index"] == 2
@@ -194,7 +192,7 @@ def test_two_turns_and_user_isolation(model_client, svc):
     assert other_next["decision"]["status"] == "completed"
     assert svc.redis.lookups == ["login:token:token-b"] * 2
 
-    resumed = data(model_client.post(PATH, headers=ALICE, json={"orchestration": "single_agent"} | {
+    resumed = data(model_client.post(PATH, headers=ALICE, json={} | {
         "session_id": session_id, "bill_amount_fen": 0,
     }))
     assert resumed["turn_index"] == 3
@@ -204,7 +202,7 @@ def test_two_turns_and_user_isolation(model_client, svc):
 def test_text_model_injection(client, monkeypatch):
     model = ScriptedDecisionModel(intent_payload='{"preference_text":"火锅"}')
     monkeypatch.setattr(main.app.state, "agent_model", model)
-    result = data(client.post(PATH, headers=ALICE, json={"orchestration": "single_agent", "text": "火锅"}))
+    result = data(client.post(PATH, headers=ALICE, json={"text": "火锅"}))
     assert result["conditions"]["preference_text"] == "火锅"
     assert "people" in result["decision"]["missing"]
 
@@ -212,14 +210,14 @@ def test_text_model_injection(client, monkeypatch):
 def test_missing_text_keyword_asks_and_structured_update_replaces_it(client, monkeypatch):
     model = ScriptedDecisionModel(intent_payload='{"preference_text":"随便看看","search_keyword":null}')
     monkeypatch.setattr(main.app.state, "agent_model", model)
-    first = data(client.post(PATH, headers=ALICE, json={"orchestration": "single_agent", "conditions": {"people": 2}}))
-    second = data(client.post(PATH, headers=ALICE, json={"orchestration": "single_agent"} | {
+    first = data(client.post(PATH, headers=ALICE, json={"conditions": {"people": 2}}))
+    second = data(client.post(PATH, headers=ALICE, json={} | {
         "session_id": first["session_id"], "text": "随便看看",
     }))
     assert second["conditions"]["search_keyword"] == ""
     assert second["decision"]["missing"] == ["preference_text"]
     assert second["decision"]["tool_calls"] == 0
-    third = data(client.post(PATH, headers=ALICE, json={"orchestration": "single_agent"} | {
+    third = data(client.post(PATH, headers=ALICE, json={} | {
         "session_id": first["session_id"], "conditions": {"preference_text": "火锅"},
     }))
     assert "search_keyword" not in third["conditions"]
@@ -232,7 +230,7 @@ def test_missing_text_keyword_asks_and_structured_update_replaces_it(client, mon
     (TimeoutError(), 504),
 ])
 def test_entry_failure_does_not_commit_a_turn(model_client, monkeypatch, caplog, failure, status):
-    first = data(model_client.post(PATH, headers=ALICE, json={"orchestration": "single_agent", "conditions": {"people": 2}}))
+    first = data(model_client.post(PATH, headers=ALICE, json={"conditions": {"people": 2}}))
     if failure is None:
         set_agent_model(None)
     else:
@@ -242,7 +240,7 @@ def test_entry_failure_does_not_commit_a_turn(model_client, monkeypatch, caplog,
         monkeypatch.setattr(session, "extract_request", fail_extraction)
     request = {"session_id": first["session_id"]}
     with caplog.at_level("INFO", logger="locallife.agent.turn"):
-        response = model_client.post(PATH, headers=ALICE, json={"orchestration": "single_agent"} | request | {"text": "火锅"})
+        response = model_client.post(PATH, headers=ALICE, json={} | request | {"text": "火锅"})
     assert_error(response, status)
     entry = json.loads(next(record.getMessage() for record in caplog.records
                             if record.name == "locallife.agent.turn"))
@@ -251,13 +249,13 @@ def test_entry_failure_does_not_commit_a_turn(model_client, monkeypatch, caplog,
     assert entry["error_codes"] == [{503: "model_unavailable", 502: "intent_error", 504: "timeout"}[status]]
     assert "火锅" not in caplog.text + response.text
     set_agent_model(ScriptedDecisionModel())
-    second = data(model_client.post(PATH, headers=ALICE, json={"orchestration": "single_agent"} | request | {"bill_amount_fen": 0}))
+    second = data(model_client.post(PATH, headers=ALICE, json={} | request | {"bill_amount_fen": 0}))
     assert second["turn_index"] == 2
     assert second["conditions"] == first["conditions"]
 
 
 def test_graph_timeout_returns_504_without_committing(model_client, monkeypatch):
-    first = data(model_client.post(PATH, headers=ALICE, json={"orchestration": "single_agent", "conditions": {"people": 2}}))
+    first = data(model_client.post(PATH, headers=ALICE, json={"conditions": {"people": 2}}))
     original_call = AgentContext.call_tool
 
     async def expire_budget(*args, **kwargs):
@@ -267,13 +265,12 @@ def test_graph_timeout_returns_504_without_committing(model_client, monkeypatch)
     headers = ALICE | {"Idempotency-Key": "budget-test"}
     response = model_client.post(PATH, headers=headers, json={
         "session_id": first["session_id"], "conditions": {"preference_text": "火锅"},
-        "orchestration": "single_agent",
     })
     assert_error(response, 504)
     assert response.headers["X-LocalLife-Agent-Error"] == "timeout"
 
     monkeypatch.setattr(AgentContext, "call_tool", original_call)
-    second = data(model_client.post(PATH, headers=headers, json={"orchestration": "single_agent"} | {
+    second = data(model_client.post(PATH, headers=headers, json={} | {
         "session_id": first["session_id"], "bill_amount_fen": 0,
     }))
     assert second["turn_index"] == 2
@@ -291,7 +288,7 @@ def test_tool_auth_failure_is_a_failed_turn(model_client, monkeypatch, upstream_
         return await send(self, request)
 
     monkeypatch.setattr(httpx2.ASGITransport, "handle_async_request", reject_search)
-    response = model_client.post(PATH, headers=ALICE, json={"orchestration": "single_agent"} | {
+    response = model_client.post(PATH, headers=ALICE, json={} | {
         "conditions": {"people": 2, "preference_text": "火锅"},
     })
     assert response.headers["X-LocalLife-Agent-Error"] == "auth_error"
@@ -299,7 +296,7 @@ def test_tool_auth_failure_is_a_failed_turn(model_client, monkeypatch, upstream_
     assert first["decision"]["status"] == "failed"
     assert first["decision"]["errors"][0]["code"] == "auth_error"
     assert first["decision"]["suggestions"] == []
-    second = data(model_client.post(PATH, headers=ALICE, json={"orchestration": "single_agent"} | {
+    second = data(model_client.post(PATH, headers=ALICE, json={} | {
         "session_id": first["session_id"], "bill_amount_fen": 0,
     }))
     assert second["turn_index"] == 2
@@ -307,12 +304,12 @@ def test_tool_auth_failure_is_a_failed_turn(model_client, monkeypatch, upstream_
 
 def test_session_turn_limit_and_reset(model_client, monkeypatch):
     monkeypatch.setattr(main.app.state.agent_sessions, "max_turns", 1)
-    first = data(model_client.post(PATH, headers=ALICE, json={"orchestration": "single_agent", "conditions": {"people": 2}}))
+    first = data(model_client.post(PATH, headers=ALICE, json={"conditions": {"people": 2}}))
     request = {"session_id": first["session_id"], "conditions": {"people": 4}}
-    response = model_client.post(PATH, headers=ALICE, json={"orchestration": "single_agent"} | request)
+    response = model_client.post(PATH, headers=ALICE, json={} | request)
     assert_error(response, 409)
     assert response.headers["X-LocalLife-Agent-Error"] == "max_turns_exceeded"
-    reset = data(model_client.post(PATH, headers=ALICE, json={"orchestration": "single_agent"} | request | {"reset": True}))
+    reset = data(model_client.post(PATH, headers=ALICE, json={} | request | {"reset": True}))
     assert reset["turn_index"] == 1
     assert reset["conditions"]["people"] == 4
 
@@ -332,14 +329,14 @@ def test_lifespan_closes_clients_and_resets_sessions(svc, monkeypatch):
         assert not http.is_closed
         assert len(model_clients) == 2
         assert all(not item.is_closed for item in model_clients)
-        assert data(client.post(PATH, headers=ALICE, json={"orchestration": "single_agent"} | body))["turn_index"] == 1
-        assert data(client.post(PATH, headers=ALICE, json={"orchestration": "single_agent"} | body))["turn_index"] == 2
+        assert data(client.post(PATH, headers=ALICE, json={} | body))["turn_index"] == 1
+        assert data(client.post(PATH, headers=ALICE, json={} | body))["turn_index"] == 2
     assert svc.closed and http.is_closed
     assert all(item.is_closed for item in model_clients)
 
     with TestClient(main.app) as client:
         assert main.app.state.agent_http is not http
-        assert data(client.post(PATH, headers=ALICE, json={"orchestration": "single_agent"} | body))["turn_index"] == 1
+        assert data(client.post(PATH, headers=ALICE, json={} | body))["turn_index"] == 1
     assert all(item.is_closed for item in model_clients)
 
 
@@ -365,7 +362,7 @@ def test_configured_model_initializes_without_a_network_call(svc, monkeypatch):
     monkeypatch.setenv("LOCALLIFE_AGENT_BASE_URL", "https://example.invalid/v1")
     with TestClient(main.app) as client:
         assert main.app.state.agent_model.model_name == "test-model"
-        result = data(client.post(PATH, headers=ALICE, json={"orchestration": "single_agent", "conditions": {"people": 2}}))
+        result = data(client.post(PATH, headers=ALICE, json={"conditions": {"people": 2}}))
         assert result["decision"]["status"] == "needs_input"
 
 
@@ -373,12 +370,12 @@ def test_http_trace_header_tools_and_isolation(model_client, caplog):
     caller_id = "caller-trace-value"
     headers = ALICE | {"X-Trace-Id": caller_id}
     with caplog.at_level("INFO", logger="locallife.agent.turn"):
-        first = model_client.post(PATH, headers=headers, json={"orchestration": "single_agent", "conditions": {"people": 2}})
+        first = model_client.post(PATH, headers=headers, json={"conditions": {"people": 2}})
         second = model_client.post(PATH, headers=headers, json={
             "session_id": data(first)["session_id"],
-            "conditions": {"preference_text": "火锅"}, "orchestration": "single_agent",
+            "conditions": {"preference_text": "火锅"},
         })
-        third = model_client.post(PATH, headers=BOB, json={"orchestration": "single_agent"} | {
+        third = model_client.post(PATH, headers=BOB, json={} | {
             "session_id": data(first)["session_id"], "conditions": {"people": 5},
         })
     assert data(second)["turn_index"] == 2
@@ -408,7 +405,7 @@ def test_accepted_turn_error_has_safe_trace(model_client, monkeypatch, caplog):
 
     monkeypatch.setattr(agent_api, "run_turn", fail_turn)
     with caplog.at_level("INFO", logger="locallife.agent.turn"):
-        response = model_client.post(PATH, headers=ALICE, json={"orchestration": "single_agent", "conditions": {"people": 2}})
+        response = model_client.post(PATH, headers=ALICE, json={"conditions": {"people": 2}})
     assert_error(response, 500)
     entry = json.loads(next(r.getMessage() for r in caplog.records if r.name == "locallife.agent.turn"))
     assert entry["trace_id"] == response.headers["X-Trace-Id"]
@@ -424,7 +421,7 @@ def test_internal_business_exception_keeps_query_out_of_logs(model_client, svc, 
 
     monkeypatch.setattr(type(svc), "rows", fail_query)
     with caplog.at_level("INFO"):
-        response = model_client.post(PATH, headers=ALICE, json={"orchestration": "single_agent"} | {
+        response = model_client.post(PATH, headers=ALICE, json={} | {
             "conditions": {"people": 2, "preference_text": secret},
         })
     data(response)
@@ -439,12 +436,12 @@ def test_internal_business_exception_keeps_query_out_of_logs(model_client, svc, 
 
 
 def test_http_clear_fields_and_validation(model_client):
-    first = data(model_client.post(PATH, headers=ALICE, json={"orchestration": "single_agent"} | {
+    first = data(model_client.post(PATH, headers=ALICE, json={} | {
         "conditions": {"people": 2, "preference_text": "火锅", "budget_per_person_fen": 10000},
         "bill_amount_fen": 12000, "conditions_confirmed": True,
     }))
     assert first["conditions_confirmed"] is True
-    cleared = data(model_client.post(PATH, headers=ALICE, json={"orchestration": "single_agent"} | {
+    cleared = data(model_client.post(PATH, headers=ALICE, json={} | {
         "session_id": first["session_id"],
         "clear_fields": ["budget_per_person_fen", "bill_amount_fen"],
     }))
@@ -452,11 +449,11 @@ def test_http_clear_fields_and_validation(model_client):
     assert cleared["bill_amount_fen"] is None
     assert cleared["conditions_confirmed"] is False
 
-    assert_error(model_client.post(PATH, headers=ALICE, json={"orchestration": "single_agent"} | {
+    assert_error(model_client.post(PATH, headers=ALICE, json={} | {
         "session_id": first["session_id"],
         "clear_fields": ["radius_m", "radius_m"],
     }), 422)
-    assert_error(model_client.post(PATH, headers=ALICE, json={"orchestration": "single_agent"} | {
+    assert_error(model_client.post(PATH, headers=ALICE, json={} | {
         "session_id": first["session_id"],
         "conditions": {"budget_per_person_fen": 5000},
         "clear_fields": ["budget_per_person_fen"],
@@ -466,9 +463,9 @@ def test_http_clear_fields_and_validation(model_client):
 def test_http_derived_session_id_retry_replays(model_client, svc):
     body = {"conditions": {"people": 2, "preference_text": "火锅"}}
     headers = ALICE | {"Idempotency-Key": "derived-http"}
-    first = data(model_client.post(PATH, headers=headers, json={"orchestration": "single_agent"} | body))
+    first = data(model_client.post(PATH, headers=headers, json={} | body))
     svc.redis.lookups.clear()
-    replayed = data(model_client.post(PATH, headers=headers, json={"orchestration": "single_agent"} | body | {"session_id": first["session_id"]}))
+    replayed = data(model_client.post(PATH, headers=headers, json={} | body | {"session_id": first["session_id"]}))
     assert replayed == first
     assert svc.redis.lookups == ["login:token:token-a"]
 
@@ -477,11 +474,29 @@ def test_http_expired_replay_returns_409_with_error_header(model_client, svc, mo
     monkeypatch.setattr(svc.agent_sessions, "max_replays", 1)
     first_body = {"session_id": "s-cap", "conditions": {"people": 2}}
     second_body = {"session_id": "s-cap", "conditions": {"people": 3}}
-    data(model_client.post(PATH, headers=ALICE | {"Idempotency-Key": "k1"}, json={"orchestration": "single_agent"} | first_body))
-    data(model_client.post(PATH, headers=ALICE | {"Idempotency-Key": "k2"}, json={"orchestration": "single_agent"} | second_body))
+    data(model_client.post(PATH, headers=ALICE | {"Idempotency-Key": "k1"}, json={} | first_body))
+    data(model_client.post(PATH, headers=ALICE | {"Idempotency-Key": "k2"}, json={} | second_body))
     with caplog.at_level("INFO", logger="locallife.agent.turn"):
-        response = model_client.post(PATH, headers=ALICE | {"Idempotency-Key": "k1"}, json={"orchestration": "single_agent"} | first_body)
+        response = model_client.post(PATH, headers=ALICE | {"Idempotency-Key": "k1"}, json={} | first_body)
     assert_error(response, 409)
     assert response.headers["X-LocalLife-Agent-Error"] == "idempotency_expired"
     entry = json.loads(next(r.getMessage() for r in caplog.records if r.name == "locallife.agent.turn"))
     assert entry["error_codes"] == ["idempotency_expired"]
+
+
+def test_orchestration_comes_from_deployment_and_is_locked_per_session(model_client):
+    client = model_client
+    mode = client.get("/api/agent/orchestration").json()["data"]["orchestration"]
+    assert mode == "single_agent"
+
+    first = data(client.post(PATH, headers=ALICE, json={"conditions": {"people": 2}}))
+    assert first["orchestration"] == "single_agent"
+
+    client.app.state.agent_orchestration = "multi_agent"
+    second = data(client.post(PATH, headers=ALICE, json={
+        "session_id": first["session_id"], "conditions": {"preference_text": "火锅"},
+    }))
+    assert second["orchestration"] == "single_agent"
+
+    fresh = data(client.post(PATH, headers=ALICE, json={"conditions": {"people": 3}}))
+    assert fresh["orchestration"] == "multi_agent"

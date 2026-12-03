@@ -29,13 +29,7 @@
   font: inherit;
 }
 .decision-form .decision-check { display: flex; align-items: center; gap: var(--space-2); }
-.decision-mode-group {
-  margin-block: var(--space-3);
-  padding: var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: 4px;
-}
-.decision-mode-label { display: block; font-weight: 700; margin-bottom: var(--space-1); }
+.decision-mode-note { margin-block: var(--space-3); font-size: var(--step--1); color: var(--ink-2); }
 .decision-meta { font-size: var(--step--1); color: var(--ink-2); }
 .decision-reason { font-weight: 600; }
 .decision-excluded { border-top: 1px dashed var(--line); padding-top: var(--space-3); margin-top: var(--space-3); }

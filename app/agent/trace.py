@@ -67,6 +67,9 @@ class TurnTrace:
         self._seq_lock = asyncio.Lock()
         self._start_lock = asyncio.Lock()
 
+    def bind_orchestration(self, orchestration: str) -> None:
+        self.orchestration = orchestration if orchestration in ORCHESTRATION_MODES else "unknown"
+
     def bind_context(
         self,
         *,

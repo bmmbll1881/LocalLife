@@ -72,11 +72,7 @@
             <label>预计整桌消费（元） <input v-model="form.bill" inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?"></label>
             <label class="decision-check"><input v-model="form.confirmed" type="checkbox"> 按符合优惠规则的情景估算</label>
           </details>
-          <div class="decision-mode-group" role="radiogroup" aria-label="编排模式">
-            <span class="decision-mode-label">编排模式（必选）</span>
-            <label class="decision-check"><input v-model="orchestration" type="radio" name="orchestration" value="single_agent"> Single Agent（单智能体循环）</label>
-            <label class="decision-check"><input v-model="orchestration" type="radio" name="orchestration" value="multi_agent"> Multi Agent（总控并行委派）</label>
-          </div>
+          <p class="decision-mode-note">编排模式：<strong>{{ orchestrationLabel(orchestration) }}</strong>（由服务端发布决定，会话内不可切换）</p>
           <p v-if="legacyModeNote" class="muted">{{ legacyModeNote }}</p>
           <p v-if="result" class="muted">清空预算、位置、半径或消费额后提交即可取消对应条件；如需重新开始，请开始新会话。</p>
           <button class="btn btn-primary" type="submit">{{ result ? '提交调整' : '查看建议' }}</button>

@@ -14,6 +14,7 @@ from app.agent.session import (
 )
 from app.agent.trace import TRACE_HEADER, TurnTrace
 from app.agent.trace_store import TraceWriteError
+from app.config import settings
 from app.security import authorization_token, required_user
 
 
@@ -100,6 +101,13 @@ async def delete_session(
     return Response(status_code=204)
 
 
+@router.get("/orchestration")
+async def get_orchestration(request: Request):
+    state = request.app.state
+    mode = getattr(state, "agent_orchestration", None) or settings.agent_orchestration
+    return {"success": True, "data": {"orchestration": mode}}
+
+
 @router.get("/traces/{trace_id}")
 async def get_trace_detail(
     trace_id: Annotated[str, Path(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")],
@@ -153,8 +161,9 @@ async def turn(
         if model is not None
         else None
     )
+    orchestration = getattr(state, "agent_orchestration", None) or settings.agent_orchestration
     trace = TurnTrace(
-        body.orchestration,
+        orchestration,
         store=getattr(state, "agent_traces", None),
         user_id=user["id"],
         session_id=body.session_id,
@@ -167,7 +176,9 @@ async def turn(
     usage = ModelUsage()
     context_token = current_model_usage.set(usage)
     try:
-        turn_request = TurnRequest(user_id=user["id"], **body.model_dump())
+        turn_request = TurnRequest(
+            user_id=user["id"], orchestration=orchestration, **body.model_dump(),
+        )
         client = BusinessAPIClient(state.agent_http, token=authorization_token(request),
                                    knowledge=getattr(state, "agent_knowledge", None))
         result = await run_turn(

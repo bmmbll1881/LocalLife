@@ -154,18 +154,13 @@ new Vue({
             ? null : cached.pending;
           this.exhausted = !expired && cached.exhausted === true;
           this.form = { ...editable(this.result), ...this.pending?.form };
-          const pendingMode = this.pending?.body?.orchestration;
-          if (pendingMode === "single_agent" || pendingMode === "multi_agent") {
-            this.orchestration = pendingMode;
-            this.legacyModeNote = "";
-          } else {
-            this.syncOrchestration(this.result);
-          }
+          this.syncOrchestration(this.result);
           if (this.pending) this.error = "上次提交的结果待确认，可以重试本轮。";
           if (this.exhausted) this.error = "会话轮次已达上限，请开始新会话。";
         } else {
           sessionStorage.removeItem(decisionStorage);
         }
+        if (!this.orchestration) await this.loadOrchestration();
         this.ready = true;
       } catch (error) {
         this.error = error.message;
@@ -190,10 +185,18 @@ new Vue({
         this.orchestration = mode;
         this.legacyModeNote = "";
       } else if (mode) {
-        this.orchestration = "";
-        this.legacyModeNote = `历史会话使用了旧版编排模式（${mode}），继续提交新轮次前请重新选择 Single Agent 或 Multi Agent。`;
+        this.orchestration = mode;
+        this.legacyModeNote = `历史会话使用旧版编排模式（${mode}），本轮继续按该模式读取。`;
       } else {
         this.legacyModeNote = "";
+      }
+    },
+    async loadOrchestration() {
+      try {
+        const { data } = await axios.get("/api/agent/orchestration");
+        this.orchestration = data.data.orchestration;
+      } catch (error) {
+        this.orchestration = "";
       }
     },
     async accountAction(action) {
@@ -343,9 +346,6 @@ new Vue({
       this.error = "";
       this.lastErrorTraceId = "";
       try {
-        if (this.orchestration !== "single_agent" && this.orchestration !== "multi_agent") {
-          throw new Error("提交前请先选择编排模式：Single Agent 或 Multi Agent。");
-        }
         const { preference, people, budget, longitude, latitude, radius, bill, confirmed } = this.form;
         if ((longitude === "") !== (latitude === "")) throw new Error("请一起填写经度和纬度。");
         const conditions = Object.fromEntries(Object.entries({
@@ -356,10 +356,7 @@ new Vue({
           latitude: latitude === "" ? null : Number(latitude),
           radius_m: radius === "" ? null : Number(radius),
         }).filter(([, value]) => value !== null));
-        const body = {
-          conditions, conditions_confirmed: confirmed,
-          orchestration: this.orchestration,
-        };
+        const body = { conditions, conditions_confirmed: confirmed };
         const previous = this.result?.explicit_conditions || this.result?.conditions || null;
         if (previous) {
           const clearFields = [];

@@ -75,7 +75,7 @@ def test_http_evidence_requires_actor_and_shop_scope_and_replay_does_not_rerun_m
     ctx.app.state.agent_knowledge = KnowledgeService(
         client, KnowledgeScope("fixed-kb", {linked: ("美食小馆", None, frozenset({"shop-doc"}))}),
     )
-    turn = {"orchestration": "single_agent", "conditions": {"people": 2, "preference_text": "美食"}}
+    turn = {"conditions": {"people": 2, "preference_text": "美食"}}
     headers = {"Idempotency-Key": "youju-evidence"}
     assert ctx.request("POST", "/agent/turn", json=turn).status_code == 401
     assert ctx.request("POST", "/agent/turn", actor, json=turn | {"knowledge_base_id": "other"}).status_code == 422

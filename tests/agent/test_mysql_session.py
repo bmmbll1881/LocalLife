@@ -21,7 +21,7 @@ def test_failed_result_insert_rolls_back_state_and_retry_key(ctx, monkeypatch):
     ctx.app.state.agent_model = ScriptedDecisionModel()
     sid = "rollback"
     initial = {"session_id": sid, "conditions": {"people": 2}}
-    assert ctx.data("POST", "/agent/turn", actor, json={"orchestration": "single_agent"} | initial)["turn_index"] == 1
+    assert ctx.data("POST", "/agent/turn", actor, json={} | initial)["turn_index"] == 1
 
     db = ctx.app.state.agent_sessions.db
     original = db.execute
@@ -35,16 +35,16 @@ def test_failed_result_insert_rolls_back_state_and_retry_key(ctx, monkeypatch):
     key = {"Idempotency-Key": "rollback-turn"}
     with monkeypatch.context() as isolated:
         isolated.setattr(db, "execute", fail_insert)
-        assert ctx.request("POST", "/agent/turn", actor, json={"orchestration": "single_agent"} | second, headers=key).status_code == 500
+        assert ctx.request("POST", "/agent/turn", actor, json={} | second, headers=key).status_code == 500
 
     before = ctx.db.one("SELECT revision, state_json FROM tb_agent_session WHERE user_id=:user",
                         {"user": actor.id})
     assert before["revision"] == 1
     assert '"people":2' in before["state_json"]
     assert ctx.db.one("SELECT COUNT(*) AS n FROM tb_agent_turn")["n"] == 1
-    accepted = ctx.data("POST", "/agent/turn", actor, json={"orchestration": "single_agent"} | second, headers=key)
+    accepted = ctx.data("POST", "/agent/turn", actor, json={} | second, headers=key)
     assert accepted["turn_index"] == 2
-    assert ctx.data("POST", "/agent/turn", actor, json={"orchestration": "single_agent"} | second, headers=key) == accepted
+    assert ctx.data("POST", "/agent/turn", actor, json={} | second, headers=key) == accepted
 
 
 def test_reset_and_expiry_preserve_idempotency_until_ttl(ctx, monkeypatch):
@@ -54,30 +54,30 @@ def test_reset_and_expiry_preserve_idempotency_until_ttl(ctx, monkeypatch):
     monkeypatch.setattr(store, "max_turns", 1)
     initial = {"conditions": {"people": 2}}
     initial_key = {"Idempotency-Key": "start"}
-    first = ctx.data("POST", "/agent/turn", actor, json={"orchestration": "single_agent"} | initial, headers=initial_key)
+    first = ctx.data("POST", "/agent/turn", actor, json={} | initial, headers=initial_key)
     sid = first["session_id"]
     follow_up = {"session_id": sid, "conditions": {"people": 3}}
-    assert ctx.request("POST", "/agent/turn", actor, json={"orchestration": "single_agent"} | follow_up).status_code == 409
-    assert ctx.data("POST", "/agent/turn", actor, json={"orchestration": "single_agent"} | initial, headers=initial_key) == first
+    assert ctx.request("POST", "/agent/turn", actor, json={} | follow_up).status_code == 409
+    assert ctx.data("POST", "/agent/turn", actor, json={} | initial, headers=initial_key) == first
 
-    reset = ctx.data("POST", "/agent/turn", actor, json={"orchestration": "single_agent", **follow_up, "reset": True})
+    reset = ctx.data("POST", "/agent/turn", actor, json={**follow_up, "reset": True})
     assert reset["turn_index"] == 1
     assert reset["conditions"]["people"] == 3
-    assert ctx.data("POST", "/agent/turn", actor, json={"orchestration": "single_agent"} | initial, headers=initial_key) == first
-    assert ctx.request("POST", "/agent/turn", actor, json={"orchestration": "single_agent"} | follow_up).status_code == 409
+    assert ctx.data("POST", "/agent/turn", actor, json={} | initial, headers=initial_key) == first
+    assert ctx.request("POST", "/agent/turn", actor, json={} | follow_up).status_code == 409
 
     ctx.db.execute("UPDATE tb_agent_session SET expires_at=UTC_TIMESTAMP(6) WHERE user_id=:user",
                    {"user": actor.id})
     store.prune_expired()
     assert ctx.db.one("SELECT COUNT(*) AS n FROM tb_agent_turn")["n"] == 0
-    assert ctx.data("POST", "/agent/turn", actor, json={"orchestration": "single_agent"} | follow_up)["turn_index"] == 1
+    assert ctx.data("POST", "/agent/turn", actor, json={} | follow_up)["turn_index"] == 1
 
 
 def test_historical_legacy_orchestration_session_is_readable(ctx):
     actor = ctx.register()
     ctx.app.state.agent_model = ScriptedDecisionModel()
     accepted = ctx.data("POST", "/agent/turn", actor,
-                        json={"orchestration": "single_agent", "session_id": "legacy-read", "conditions": {"people": 2}},
+                        json={"session_id": "legacy-read", "conditions": {"people": 2}},
                         headers={"Idempotency-Key": "legacy-read"})
     row = ctx.db.one("SELECT state_json FROM tb_agent_session WHERE user_id=:user", {"user": actor.id})
     legacy_state = row["state_json"].replace('"orchestration":"single_agent"', '"orchestration":"pipeline"')
@@ -109,12 +109,12 @@ def test_upgrade_from_previous_schema_is_repeatable(ctx):
     upgrade(ctx.db, ctx.r)
     require_schema(ctx.db)
     accepted = ctx.data("POST", "/agent/turn", actor,
-                        json={"orchestration": "single_agent", "conditions": {"people": 2}}, headers={"Idempotency-Key": "before-upgrade"})
+                        json={"conditions": {"people": 2}}, headers={"Idempotency-Key": "before-upgrade"})
     # The copy workflow's CREATE TABLE LIKE does not copy this constraint.
     ctx.db.execute("ALTER TABLE tb_agent_turn DROP FOREIGN KEY fk_agent_turn_session")
     upgrade(ctx.db, ctx.r)
     assert ctx.data("POST", "/agent/turn", actor,
-                    json={"orchestration": "single_agent", "conditions": {"people": 2}}, headers={"Idempotency-Key": "before-upgrade"}) == accepted
+                    json={"conditions": {"people": 2}}, headers={"Idempotency-Key": "before-upgrade"}) == accepted
     assert ctx.data("GET", "/user/me", actor)["id"] == actor.id
     ctx.db.execute("DELETE FROM tb_agent_session WHERE user_id=:user", {"user": actor.id})
     assert ctx.db.one("SELECT COUNT(*) AS n FROM tb_agent_turn")["n"] == 0
@@ -137,7 +137,7 @@ def test_seed_reset_fences_a_turn_started_by_old_account(ctx, monkeypatch):
     with ThreadPoolExecutor(max_workers=1) as worker:
         pending = worker.submit(
             ctx.request, "POST", "/agent/turn", actor,
-            json={"orchestration": "single_agent", "session_id": "before-reset", "conditions": {"people": 2}},
+            json={"session_id": "before-reset", "conditions": {"people": 2}},
             headers={"Idempotency-Key": "before-reset"},
         )
         try:
@@ -174,9 +174,9 @@ def test_same_session_conflict_even_with_a_full_lock_pool(ctx):
                         pytest.fail("The active session was acquired twice")
                 assert raised.value.code == "session_in_flight"
                 body = {"session_id": "active", "conditions": {"people": 2}}
-                assert ctx.request("POST", "/agent/turn", actor, json={"orchestration": "single_agent"} | body).status_code == 409
+                assert ctx.request("POST", "/agent/turn", actor, json={} | body).status_code == 409
                 assert ctx.request("POST", "/agent/turn", actor,
-                                   json={"orchestration": "single_agent", **body, "session_id": "another"}).status_code == 503
+                                   json={**body, "session_id": "another"}).status_code == 503
 
     asyncio.run(exercise())
 
@@ -190,7 +190,7 @@ def test_seed_reset_invalidates_logins_when_an_account_id_is_reused(ctx, monkeyp
     body = {"session_id": "reused-account", "conditions": {"people": 2}}
     if legacy:
         ctx.r.hdel("login:token:" + old.token, "auth_epoch")
-    assert ctx.data("POST", "/agent/turn", old, json={"orchestration": "single_agent"} | body)["turn_index"] == 1
+    assert ctx.data("POST", "/agent/turn", old, json={} | body)["turn_index"] == 1
     if legacy:
         ctx.db.execute("DROP TABLE tb_agent_turn")
         ctx.db.execute("DROP TABLE tb_agent_session")
@@ -202,7 +202,7 @@ def test_seed_reset_invalidates_logins_when_an_account_id_is_reused(ctx, monkeyp
     seed = ctx.db.one("SELECT phone FROM tb_user WHERE id=:id", {"id": old.id})
     assert seed and seed["phone"] != old.phone
     assert ctx.request("GET", "/user/me", old).status_code == 401
-    assert ctx.request("POST", "/agent/turn", old, json={"orchestration": "single_agent"} | body).status_code == 401
+    assert ctx.request("POST", "/agent/turn", old, json={} | body).status_code == 401
     assert ctx.db.one("SELECT epoch FROM tb_agent_storage WHERE id=1")["epoch"] == 1
     assert ctx.db.one("SELECT COUNT(*) AS n FROM tb_agent_turn")["n"] == 0
     assert ctx.db.one("SELECT COUNT(*) AS n FROM tb_agent_trace")["n"] == 0
@@ -210,7 +210,7 @@ def test_seed_reset_invalidates_logins_when_an_account_id_is_reused(ctx, monkeyp
 
     new = ctx.register(phone=seed["phone"])
     assert new.id == old.id
-    assert ctx.data("POST", "/agent/turn", new, json={"orchestration": "single_agent"} | body)["turn_index"] == 1
+    assert ctx.data("POST", "/agent/turn", new, json={} | body)["turn_index"] == 1
 
 
 def test_mysql_replay_cap_evicts_to_tombstone_without_hiding_current_turn(ctx, monkeypatch):
@@ -222,9 +222,9 @@ def test_mysql_replay_cap_evicts_to_tombstone_without_hiding_current_turn(ctx, m
     b1 = {"session_id": sid, "conditions": {"people": 2}}
     b2 = {"session_id": sid, "conditions": {"people": 3}}
     b3 = {"session_id": sid, "conditions": {"people": 4}}
-    t1 = ctx.data("POST", "/agent/turn", actor, json={"orchestration": "single_agent"} | b1, headers={"Idempotency-Key": "k1"})
-    t2 = ctx.data("POST", "/agent/turn", actor, json={"orchestration": "single_agent"} | b2, headers={"Idempotency-Key": "k2"})
-    t3 = ctx.data("POST", "/agent/turn", actor, json={"orchestration": "single_agent"} | b3, headers={"Idempotency-Key": "k3"})
+    t1 = ctx.data("POST", "/agent/turn", actor, json={} | b1, headers={"Idempotency-Key": "k1"})
+    t2 = ctx.data("POST", "/agent/turn", actor, json={} | b2, headers={"Idempotency-Key": "k2"})
+    t3 = ctx.data("POST", "/agent/turn", actor, json={} | b3, headers={"Idempotency-Key": "k3"})
     assert (t1["turn_index"], t2["turn_index"], t3["turn_index"]) == (1, 2, 3)
 
     rows = ctx.db.rows(
@@ -234,16 +234,16 @@ def test_mysql_replay_cap_evicts_to_tombstone_without_hiding_current_turn(ctx, m
     assert rows[0]["result_json"] == ""
     assert rows[1]["result_json"] and rows[2]["result_json"]
 
-    expired = ctx.request("POST", "/agent/turn", actor, json={"orchestration": "single_agent"} | b1, headers={"Idempotency-Key": "k1"})
+    expired = ctx.request("POST", "/agent/turn", actor, json={} | b1, headers={"Idempotency-Key": "k1"})
     assert expired.status_code == 409
     assert expired.headers["X-LocalLife-Agent-Error"] == "idempotency_expired"
 
-    conflict = ctx.request("POST", "/agent/turn", actor, json={"orchestration": "single_agent"} | b2, headers={"Idempotency-Key": "k1"})
+    conflict = ctx.request("POST", "/agent/turn", actor, json={} | b2, headers={"Idempotency-Key": "k1"})
     assert conflict.status_code == 409
     assert conflict.headers["X-LocalLife-Agent-Error"] == "idempotency_conflict"
 
-    assert ctx.data("POST", "/agent/turn", actor, json={"orchestration": "single_agent"} | b2, headers={"Idempotency-Key": "k2"}) == t2
-    assert ctx.data("POST", "/agent/turn", actor, json={"orchestration": "single_agent"} | b3, headers={"Idempotency-Key": "k3"}) == t3
+    assert ctx.data("POST", "/agent/turn", actor, json={} | b2, headers={"Idempotency-Key": "k2"}) == t2
+    assert ctx.data("POST", "/agent/turn", actor, json={} | b3, headers={"Idempotency-Key": "k3"}) == t3
     detail = ctx.data("GET", "/agent/sessions/detail", actor, params={"session_id": sid})
     assert detail["result"] == t3
 
@@ -253,13 +253,13 @@ def test_derived_session_id_retry_replays_in_mysql(ctx):
     ctx.app.state.agent_model = ScriptedDecisionModel()
     body = {"conditions": {"people": 2, "preference_text": "美食"}}
     headers = {"Idempotency-Key": "derived-mysql"}
-    first = ctx.data("POST", "/agent/turn", actor, json={"orchestration": "single_agent"} | body, headers=headers)
-    replayed = ctx.data("POST", "/agent/turn", actor, json={"orchestration": "single_agent"} | body | {"session_id": first["session_id"]}, headers=headers)
+    first = ctx.data("POST", "/agent/turn", actor, json={} | body, headers=headers)
+    replayed = ctx.data("POST", "/agent/turn", actor, json={} | body | {"session_id": first["session_id"]}, headers=headers)
     assert replayed == first
     assert ctx.db.one("SELECT COUNT(*) AS n FROM tb_agent_turn")["n"] == 1
     conflict = ctx.request(
         "POST", "/agent/turn", actor,
-        json={"orchestration": "single_agent", "session_id": first["session_id"], "conditions": {"people": 5}},
+        json={"session_id": first["session_id"], "conditions": {"people": 5}},
         headers=headers,
     )
     assert conflict.status_code == 409
@@ -271,9 +271,10 @@ def test_mysql_trace_persistence_replay_and_isolation(ctx):
     actor_b = ctx.register()
     ctx.shop(actor_a, name="美食小馆")
     ctx.app.state.agent_model = ScriptedDecisionModel()
+    ctx.app.state.agent_orchestration = "multi_agent"
 
     headers = {"Idempotency-Key": "mysql-trace-replay"}
-    payload = {"orchestration": "multi_agent", "conditions": {"people": 2, "preference_text": "美食"}}
+    payload = {"conditions": {"people": 2, "preference_text": "美食"}}
     first = ctx.data("POST", "/agent/turn", actor_a, json=payload, headers=headers)
     trace_id = first["trace_id"]
     assert trace_id

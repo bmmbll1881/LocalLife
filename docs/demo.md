@@ -28,6 +28,6 @@ uv run --locked python scripts/eval_orchestration.py --mode deterministic
 
 ## 架构说明
 
-系统支持显式选择 LangGraph **`single_agent`**（单共享上下文并行只读循环）与 **`multi_agent`**（总控 `delegate(task, tools)` 调度深度为 1 的并行只读子 Agent，确定性顺序合并）双模式，并在多轮会话中兼容跨模式无缝切换。经注入过滤、长度截断并标记 `untrusted=true` 的探店/知识摘录与优惠规则进入模型上下文，模型可参与推荐排序并生成 `recommendation_reason` 与 `excluded_candidates`；最终商铺归属、引用、券 ID 与整数分费用情景仍由服务端 `verify()` 严格重算校验。全链路按独立短事务持久化写入 `tb_agent_trace` 与 `tb_agent_trace_step`（30 天 TTL，`GET /api/agent/traces/{trace_id}` 读取），MySQL 保存轮次与幂等回执。
+系统提供 LangGraph **`single_agent`**（单共享上下文并行只读循环）与 **`multi_agent`**（总控 `delegate(task, tools)` 调度深度为 1 的并行只读子 Agent，确定性顺序合并）两种实现；模式由部署配置 `LOCALLIFE_AGENT_ORCHESTRATION` 决定，会话首次落库后锁定，客户端只读展示。经注入过滤、长度截断并标记 `untrusted=true` 的探店/知识摘录与优惠规则进入模型上下文，模型可参与推荐排序并生成 `recommendation_reason` 与 `excluded_candidates`；最终商铺归属、引用、券 ID 与整数分费用情景仍由服务端 `verify()` 严格重算校验。全链路按独立短事务持久化写入 `tb_agent_trace` 与 `tb_agent_trace_step`（30 天 TTL，`GET /api/agent/traces/{trace_id}` 读取），MySQL 保存轮次与幂等回执。
 
 返回值、降级和追踪字段见 [Agent 轮次契约](../README.md#agent-轮次) 与 [双模式对照评测报告](../reports/agent-eval/orchestration-eval.json)。

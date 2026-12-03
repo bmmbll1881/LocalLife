@@ -24,6 +24,7 @@ from app.agent.trace_store import TraceWriteError
 PositiveID = Annotated[int, Field(strict=True, gt=0)]
 MAX_TOOL_CALLS_PER_MESSAGE = 12
 MAX_END_REPAIRS = 2
+BUDGET_STOP_CODES = frozenset({"budget_exceeded", "model_budget_exceeded", "delegate_budget_exceeded"})
 SEARCH_REPAIR_PROMPT = "本轮尚未取得商铺检索结果。请按系统指令使用本轮获准的工具发起检索，取得结果后再结束本轮。"
 ALL_WORKER_TOOLS = (
     "list_shop_types",
@@ -62,6 +63,7 @@ class SearchLoopState(DecisionState, total=False):
     categories: list[dict]
     searched: bool
     end_repairs: int
+    stopped_code: str | None
 
 
 class ToolAgentState(SearchLoopState, total=False):
@@ -77,7 +79,7 @@ SHOP_ACTIONS = {
 
 
 def route_after_model(state: SearchLoopState, tool_node: str, *, require_searched: bool = True) -> str:
-    if state["status"] != "running":
+    if state["status"] != "running" or state.get("stopped_code"):
         return END
     if state["messages"][-1].tool_calls:
         return tool_node
@@ -389,16 +391,28 @@ async def run_worker_loop(
     tool_names = {tool["name"] for tool in tools}
 
     async def choose_tool(cur: ToolAgentState, ctx: AgentContext):
-        response, _, error_update = await call_agent_model(
-            model=model,
-            tools=tools,
-            messages=cur["messages"],
-            context=ctx,
-            step_name="worker_model" if not require_searched else "single_agent_model",
-            parent_step_id=parent_step_id,
-            remaining=remaining,
-            repair=cur["end_repairs"] if isinstance(cur["messages"][-1], HumanMessage) else 0,
-        )
+        try:
+            response, _, error_update = await call_agent_model(
+                model=model,
+                tools=tools,
+                messages=cur["messages"],
+                context=ctx,
+                step_name="worker_model" if not require_searched else "single_agent_model",
+                parent_step_id=parent_step_id,
+                remaining=remaining,
+                repair=cur["end_repairs"] if isinstance(cur["messages"][-1], HumanMessage) else 0,
+            )
+        except RunLimitExceeded as error:
+            if error.code not in BUDGET_STOP_CODES:
+                raise
+            return {
+                "status": "running",
+                "stopped_code": error.code,
+                "errors": [
+                    *cur.get("errors", ()),
+                    {"code": error.code, "scope": "model_call", "message": error.message},
+                ],
+            }
         if error_update is not None:
             return error_update
         return {
@@ -454,15 +468,21 @@ async def run_worker_loop(
                     await _record_rejected_step(name, "tool_unavailable_for_conditions", unavailable_msg)
                     prepared.append((call, None, {"error": "tool_unavailable_for_conditions", "message": unavailable_msg}))
                     continue
-                for task in active_tasks:
-                    task.cancel()
-                if active_tasks:
-                    await asyncio.gather(*active_tasks, return_exceptions=True)
                 await _record_rejected_step(
                     name if name in ALL_WORKER_TOOLS else "unknown",
                     "tool_forbidden",
                     "当前轮次未获准调用该工具。",
                 )
+                if not require_searched:
+                    prepared.append((call, None, {
+                        "error": "tool_forbidden",
+                        "message": "该工具不在本子任务的可用列表内，请改用已获准的工具。",
+                    }))
+                    continue
+                for task in active_tasks:
+                    task.cancel()
+                if active_tasks:
+                    await asyncio.gather(*active_tasks, return_exceptions=True)
                 raise RunLimitExceeded("tool_forbidden", "当前轮次未获准调用该工具。")
 
             if name == "list_shop_types":
@@ -540,6 +560,19 @@ async def run_worker_loop(
         try:
             if active_tasks:
                 await asyncio.gather(*active_tasks)
+        except RunLimitExceeded as error:
+            if error.code not in BUDGET_STOP_CODES:
+                raise
+            for task in active_tasks:
+                task.cancel()
+            if active_tasks:
+                await asyncio.gather(*active_tasks, return_exceptions=True)
+            work["errors"] = [
+                *work.get("errors", ()),
+                {"code": error.code, "scope": "tool_call", "message": error.message},
+            ]
+            work["stopped_code"] = error.code
+            return work
         finally:
             pending = [task for task in active_tasks if not task.done()]
             for task in pending:
@@ -586,6 +619,7 @@ async def run_worker_loop(
     initial_internal = state | {
         "model_calls": 0,
         "end_repairs": 0,
+        "stopped_code": None,
         "categories": list(state.get("categories", [])),
         "searched": bool(state.get("searched", False)),
         "searched_in_run": False,
@@ -710,7 +744,25 @@ async def run_single_agent(
         require_searched=True,
     )
     if result["status"] == "running":
-        if not result.get("searched"):
+        stopped_code = result.get("stopped_code")
+        if stopped_code and not result.get("searched"):
+            result = result | {"status": "failed"}
+        elif stopped_code:
+            result = result | {
+                "limitations": [
+                    *result.get("limitations", ()),
+                    "本轮模型或工具预算已耗尽，仅返回已核验的部分结果。",
+                ],
+            }
+            result = await validate_and_finalize_decision(
+                result,
+                ctx,
+                final_content="",
+                agent_id="single_agent",
+            )
+            if not result.get("suggestions"):
+                result = result | {"status": "failed"}
+        elif not result.get("searched"):
             if result.get("categories"):
                 asked = nodes._ask_category(result["categories"])
                 result = result | asked

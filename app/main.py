@@ -32,6 +32,7 @@ async def lifespan(app):
         async with AsyncExitStack() as stack:
             app.state.agent_sessions = svc.agent_sessions
             app.state.agent_traces = getattr(svc, "agent_traces", None)
+            app.state.agent_orchestration = settings.agent_orchestration
             app.state.agent_knowledge = service_from_settings(settings)
             stack.push_async_callback(app.state.agent_knowledge.close)
             async def agent_business_app(scope, receive, send):

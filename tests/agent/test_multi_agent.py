@@ -488,8 +488,10 @@ def test_shared_model_delegate_and_tool_budgets():
                 budget=RunBudget(max_delegates=1),
                 model=ScriptedDecisionModel(),
             )
-            assert res_del["status"] == "failed"
+            assert res_del["status"] == "completed"
             assert res_del["errors"][0]["code"] == "delegate_budget_exceeded"
+            assert res_del["suggestions"]
+            assert any("预算已耗尽" in item for item in res_del["limitations"])
 
             res_tool = await run_multi_agent(
                 client,
@@ -497,8 +499,11 @@ def test_shared_model_delegate_and_tool_budgets():
                 budget=RunBudget(max_tool_calls=1),
                 model=ScriptedDecisionModel(),
             )
-            assert res_tool["status"] == "failed"
+            # 预算耗尽但已有可核验结果：带缺失说明收尾，不丢弃已取得的建议。
+            assert res_tool["status"] == "completed"
             assert res_tool["errors"][0]["code"] == "budget_exceeded"
+            assert res_tool["suggestions"]
+            assert any("预算已耗尽" in item for item in res_tool["limitations"])
 
     asyncio.run(run())
 
@@ -575,7 +580,7 @@ def test_deterministic_tool_call_id_merge_and_sanitized_evidence_judgment_verifi
     asyncio.run(run())
 
 
-def test_cross_mode_session_continuity_single_and_multi_agent():
+def test_session_mode_is_locked_to_first_turn():
     async def run():
         http, client = _make_client(
             name_fn=lambda _: httpx2.Response(200, json=_ok([_shop(12, "火锅12", avg_price=80)])),
@@ -613,16 +618,16 @@ def test_cross_mode_session_continuity_single_and_multi_agent():
                 model=ScriptedDecisionModel(),
                 trace=t2_trace,
             )
-            assert t2.orchestration == "multi_agent"
+            # 会话首次落库后锁定模式：第二轮的请求模式被忽略，沿用首轮模式。
+            assert t2.orchestration == "single_agent"
             assert t2.conditions.people == 2
             assert t2.conditions.preference_text == "火锅"
             assert t2.conditions.budget_per_person_fen == 5000
-            assert t2.decision["suggestions"] == []
 
             v1 = await trace_store.get_trace(t1.trace_id, user_id=1)
             v2 = await trace_store.get_trace(t2.trace_id, user_id=1)
             assert v1["orchestration"] == "single_agent"
-            assert v2["orchestration"] == "multi_agent"
+            assert v2["orchestration"] == "single_agent"
 
     asyncio.run(run())
 
@@ -703,5 +708,84 @@ def test_concurrent_voucher_refresh_drops_stale_expense_without_rejecting_shop()
             assert result["suggestions"][0]["expense"] is None
             assert result["expenses"] == []
             assert any(e["code"] == "voucher_snapshot_changed" for e in result["errors"])
+
+    asyncio.run(run())
+
+
+def test_repeated_delegate_without_new_data_stops_and_keeps_partial_result():
+    async def run():
+        async def master_fn(messages, _names):
+            observed = [json.loads(m.content) for m in messages if isinstance(m, ToolMessage)]
+            tool_calls = [m for m in messages if isinstance(m, AIMessage) and m.tool_calls]
+            if not any("candidates" in item for item in observed):
+                return AIMessage(content="", tool_calls=[{
+                    "name": "delegate", "args": {"task": "找店", "tools": ["find_shops"]},
+                    "id": f"d{len(tool_calls)}",
+                }])
+            return AIMessage(content="", tool_calls=[{
+                "name": "delegate", "args": {"task": "查券", "tools": ["list_shop_vouchers"]},
+                "id": f"d{len(tool_calls)}",
+            }])
+
+        async def worker_fn(messages, names):
+            done = [m for m in messages if isinstance(m, ToolMessage)]
+            if done:
+                return AIMessage(content="")
+            if "find_shops" in names:
+                return AIMessage(content="", tool_calls=[{"name": "find_shops", "args": {}, "id": "s1"}])
+            return AIMessage(content="", tool_calls=[{
+                "name": "list_shop_vouchers", "args": {"shop_ids": [12]}, "id": "v1",
+            }])
+
+        http, client = _make_client(
+            name_fn=lambda _: httpx2.Response(200, json=_ok([_shop(12, "火锅12")])),
+            voucher_fn=lambda _: httpx2.Response(200, json=_ok([])),
+        )
+        async with http:
+            result = await run_multi_agent(
+                client,
+                DecisionRequest(people=2, preference_text="火锅12"),
+                model=_CustomMultiModel(master_fn, worker_fn),
+            )
+        codes = [err["code"] for err in result["errors"]]
+        assert "delegate_no_progress" in codes
+        assert result["status"] in ("completed", "failed")
+
+    asyncio.run(run())
+
+
+def test_subagent_forbidden_tool_is_rejected_and_recoverable():
+    async def run():
+        async def master_fn(messages, _names):
+            observed = [json.loads(m.content) for m in messages if isinstance(m, ToolMessage)]
+            if observed:
+                return AIMessage(content="")
+            return AIMessage(content="", tool_calls=[{
+                "name": "delegate", "args": {"task": "找店", "tools": ["find_shops"]}, "id": "d1",
+            }])
+
+        async def worker_fn(messages, names):
+            observations = [m for m in messages if isinstance(m, ToolMessage)]
+            if not observations:
+                return AIMessage(content="", tool_calls=[{
+                    "name": "list_shop_vouchers", "args": {"shop_ids": [12]}, "id": "v1",
+                }])
+            if len(observations) == 1:
+                return AIMessage(content="", tool_calls=[{"name": "find_shops", "args": {}, "id": "s1"}])
+            return AIMessage(content="")
+
+        http, client = _make_client(
+            name_fn=lambda _: httpx2.Response(200, json=_ok([_shop(12, "火锅12")])),
+            voucher_fn=lambda _: httpx2.Response(200, json=_ok([])),
+        )
+        async with http:
+            result = await run_multi_agent(
+                client,
+                DecisionRequest(people=2, preference_text="火锅12"),
+                model=_CustomMultiModel(master_fn, worker_fn),
+            )
+        codes = [err["code"] for err in result["errors"]]
+        assert "tool_forbidden" not in codes
+        assert result["status"] == "completed"
 
     asyncio.run(run())

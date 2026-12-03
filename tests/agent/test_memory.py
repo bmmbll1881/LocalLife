@@ -9,7 +9,7 @@ from tests.agent.fake_model import ScriptedDecisionModel
 def _turn(ctx, actor, conditions, **body):
     ctx.app.state.agent_model = ScriptedDecisionModel()
     return ctx.data("POST", "/agent/turn", actor,
-                    json={"conditions": conditions, "orchestration": "single_agent", **body})
+                    json={"conditions": conditions, **body})
 
 
 def _memories(ctx, actor):
@@ -50,7 +50,7 @@ def test_episode_idempotency_source_and_expiry_exclude_future_recall(ctx):
     other = ctx.register()
     shop = ctx.shop(actor, name="美食小馆")
     ctx.blog(actor, shop, content="UNVERIFIED_CLAIM")
-    seed = {"orchestration": "single_agent", "conditions": {"people": 2, "preference_text": "美食",
+    seed = {"conditions": {"people": 2, "preference_text": "美食",
                                                       "budget_per_person_fen": 6000}, "memory_enabled": True}
     headers = {"Idempotency-Key": "remember-one"}
     ctx.app.state.agent_model = ScriptedDecisionModel()
@@ -93,7 +93,7 @@ def test_episode_write_failure_rolls_back_turn_and_receipt(ctx, monkeypatch):
     actor = ctx.register()
     ctx.shop(actor, name="美食小馆")
     ctx.app.state.agent_model = ScriptedDecisionModel()
-    body = {"orchestration": "single_agent", "conditions": {"people": 2, "preference_text": "美食"},
+    body = {"conditions": {"people": 2, "preference_text": "美食"},
             "memory_enabled": True}
     headers = {"Idempotency-Key": "memory-atomic"}
 
@@ -151,7 +151,7 @@ def test_deleted_memory_clears_prior_confirmation_and_rejects_inflight_recall(ct
         return await original(*args, **kwargs)
 
     body = {"session_id": first["session_id"], "conditions": conditions,
-            "orchestration": "single_agent", "memory_enabled": True}
+            "memory_enabled": True}
     headers = {"Idempotency-Key": "delete-race"}
     with monkeypatch.context() as isolated, ThreadPoolExecutor(max_workers=1) as executor:
         isolated.setattr(session, "run_tool_agent", hold)
@@ -229,7 +229,7 @@ def test_delete_session_and_clear_memory(ctx, monkeypatch):
         isolated.setattr(session, "run_tool_agent", hold)
         task = executor.submit(
             ctx.request, "POST", "/agent/turn", actor,
-            json={"session_id": "keep-me", "orchestration": "single_agent", "conditions": {"people": 4}},
+            json={"session_id": "keep-me", "conditions": {"people": 4}},
         )
         try:
             assert entered.wait(5)

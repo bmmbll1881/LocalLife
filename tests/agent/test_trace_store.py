@@ -159,7 +159,7 @@ def test_trace_write_failure_halts_execution_before_model_and_tool_calls(api_cli
     resp = client.post(
         "/api/agent/turn",
         headers=ALICE,
-        json={"orchestration": "single_agent", "conditions": {"people": 2, "preference_text": "火锅"}},
+        json={"conditions": {"people": 2, "preference_text": "火锅"}},
     )
     assert resp.status_code == 500
     assert resp.headers["X-LocalLife-Agent-Error"] == "trace_write_failed"
@@ -208,7 +208,7 @@ def test_timeout_preserves_persisted_steps_and_is_queryable_by_trace_id(api_clie
     first = client.post(
         "/api/agent/turn",
         headers=ALICE,
-        json={"orchestration": "single_agent", "conditions": {"people": 2}},
+        json={"conditions": {"people": 2}},
     )
     assert first.status_code == 200
     sid = first.json()["data"]["session_id"]
@@ -220,7 +220,7 @@ def test_timeout_preserves_persisted_steps_and_is_queryable_by_trace_id(api_clie
     failed = client.post(
         "/api/agent/turn",
         headers=ALICE,
-        json={"orchestration": "single_agent", "session_id": sid, "text": "找火锅"},
+        json={"session_id": sid, "text": "找火锅"},
     )
     assert failed.status_code == 504
     err_body = failed.json()
@@ -243,7 +243,7 @@ def test_timeout_preserves_persisted_steps_and_is_queryable_by_trace_id(api_clie
 def test_idempotent_replay_preserves_trace_id_zero_calls_and_records_replay_step(api_client):
     client, _ = api_client
     headers = ALICE | {"Idempotency-Key": "replay-trace-key"}
-    payload = {"orchestration": "single_agent", "conditions": {"people": 2, "preference_text": "火锅"}}
+    payload = {"conditions": {"people": 2, "preference_text": "火锅"}}
 
     first = client.post("/api/agent/turn", headers=headers, json=payload)
     assert first.status_code == 200
@@ -271,10 +271,14 @@ def test_idempotent_replay_preserves_trace_id_zero_calls_and_records_replay_step
 def test_trace_query_account_isolation_expiry_and_error_trace_ids(api_client):
     client, svc = api_client
 
-    # Missing orchestration on POST /api/agent/turn returns 422 with traceId + X-Trace-Id
-    missing_orch = client.post("/api/agent/turn", headers=ALICE, json={"conditions": {"people": 2}})
-    assert missing_orch.status_code == 422
-    assert missing_orch.json()["traceId"] == missing_orch.headers["X-Trace-Id"]
+    # 编排模式由服务端决定：客户端传入 orchestration 视为未知字段，422 仍带 traceId。
+    client_mode = client.post(
+        "/api/agent/turn",
+        headers=ALICE,
+        json={"orchestration": "multi_agent", "conditions": {"people": 2}},
+    )
+    assert client_mode.status_code == 422
+    assert client_mode.json()["traceId"] == client_mode.headers["X-Trace-Id"]
 
     # Non-agent paths do not inject traceId unexpectedly
     not_found_trace = client.get("/api/agent/traces/nonexistent_trace_id", headers=ALICE)
@@ -284,7 +288,7 @@ def test_trace_query_account_isolation_expiry_and_error_trace_ids(api_client):
     turn = client.post(
         "/api/agent/turn",
         headers=ALICE,
-        json={"orchestration": "multi_agent", "conditions": {"people": 2, "preference_text": "火锅"}},
+        json={"conditions": {"people": 2, "preference_text": "火锅"}},
     )
     assert turn.status_code == 200
     trace_id = turn.json()["data"]["trace_id"]

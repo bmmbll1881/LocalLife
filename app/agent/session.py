@@ -39,6 +39,10 @@ StoredOrchestration = Literal[
     "single_agent", "multi_agent", "agent", "pipeline", "supervisor", "model_planner"
 ]
 ClearableField = Literal["budget_per_person_fen", "radius_m", "location", "bill_amount_fen"]
+TERMINAL_ERROR_CODES = (
+    "timeout", "auth_error", "model_budget_exceeded", "delegate_budget_exceeded",
+    "budget_exceeded", "tool_forbidden",
+)
 
 
 class TurnInput(AgentModel):
@@ -54,7 +58,6 @@ class TurnInput(AgentModel):
         exclude_if=lambda value: not value,
     )
     reset: bool = False
-    orchestration: Orchestration
     bill_amount_fen: int | None = _bill_field()
     conditions_confirmed: bool | None = Field(default=None, strict=True)
     memory_enabled: bool | None = Field(default=None, strict=True, exclude_if=lambda value: value is None)
@@ -88,9 +91,10 @@ class TurnInput(AgentModel):
 
 
 class TurnRequest(TurnInput):
-    """库级调用的轮次输入，身份由可信调用方提供。"""
+    """库级调用的轮次输入，身份与灰度模式由可信调用方提供。"""
 
     user_id: int = Field(strict=True, gt=0)
+    orchestration: Orchestration
 
 
 class TurnRecord(AgentModel):
@@ -408,12 +412,19 @@ async def run_turn(
                 return replay
         if not request.reset and len(session.state.turns) >= store.max_turns:
             raise SessionLimitExceeded("max_turns_exceeded", "会话轮次已达上限。")
+        # 编排模式由服务端发布决定，并在会话首次落库后锁定；不允许会话内切换。
+        orchestration: StoredOrchestration = (
+            session.state.turns[-1].orchestration
+            if session.state.turns and not request.reset
+            else request.orchestration
+        )
         if model is None:
             raise ModelNotConfigured("请配置 Agent 模型。")
         if trace is not None:
+            trace.bind_orchestration(orchestration)
             await trace.ensure_started(session_id=session_id)
         started = time.monotonic()
-        agent_id = "master" if request.orchestration == "multi_agent" else "single_agent"
+        agent_id = "master" if orchestration == "multi_agent" else "single_agent"
         turn_context = AgentContext(
             client,
             budget=budget,
@@ -550,7 +561,7 @@ async def run_turn(
         if changed and request.conditions_confirmed is not True:
             next_confirmed = False
 
-        runner = run_multi_agent if request.orchestration == "multi_agent" else run_tool_agent
+        runner = run_multi_agent if orchestration == "multi_agent" else run_tool_agent
         runner_kwargs = _call_optional_kwargs(
             runner,
             {
@@ -589,7 +600,7 @@ async def run_turn(
                 conditions=explicit_conditions.model_copy(deep=True),
                 bill_amount_fen=next_bill,
                 conditions_confirmed=next_confirmed,
-                orchestration=request.orchestration,
+                orchestration=orchestration,
                 trace_id=trace_id,
                 status=status,
                 missing=decision.get("missing", []),
@@ -604,7 +615,7 @@ async def run_turn(
                 conditions=next_conditions.model_copy(deep=True),
                 bill_amount_fen=next_bill,
                 conditions_confirmed=next_confirmed,
-                orchestration=request.orchestration,
+                orchestration=orchestration,
                 trace_id=trace_id,
                 decision=decision,
                 memory=memory_uses,
@@ -632,8 +643,12 @@ async def run_turn(
                 await session.commit(next_state, result, key, reset=request.reset, episode=episode)
             if trace is not None:
                 dec_errors = decision.get("errors", [])
-                err_code = dec_errors[0].get("code") if status == "failed" and dec_errors else None
-                err_msg = dec_errors[0].get("message") if status == "failed" and dec_errors else None
+                chosen = next(
+                    (err for err in dec_errors if err.get("code") in TERMINAL_ERROR_CODES),
+                    dec_errors[0] if dec_errors else None,
+                )
+                err_code = chosen.get("code") if status == "failed" and chosen else None
+                err_msg = chosen.get("message") if status == "failed" and chosen else None
                 await trace.finish_persistent(
                     status=status,
                     session_id=session_id,

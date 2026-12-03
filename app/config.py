@@ -100,8 +100,12 @@ class Settings:
         default_factory=lambda: _rag_shop_scopes("LOCALLIFE_RAG_MCP_SHOP_SCOPES")
     )
     rag_mcp_timeout_seconds: float = field(default_factory=_rag_timeout)
+    # 灰度发布决定本轮启用的编排模式；客户端不再按请求选择模式。
+    agent_orchestration: str = os.getenv("LOCALLIFE_AGENT_ORCHESTRATION", "single_agent").strip()
 
     def __post_init__(self):
+        if self.agent_orchestration not in ("single_agent", "multi_agent"):
+            raise ValueError("LOCALLIFE_AGENT_ORCHESTRATION 只能是 single_agent 或 multi_agent")
         directory = self.image_upload_dir
         if not directory.is_absolute():
             directory = ROOT / directory
