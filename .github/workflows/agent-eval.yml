@@ -86,13 +86,16 @@ jobs:
       - name: Install dependencies from lockfile
         run: uv sync --locked
 
+      - name: Initialize base MySQL schema
+        run: mysql --protocol=TCP -h 127.0.0.1 -P 3306 -u root -proot locallife < database/locallife.sql
+
       - name: Run expanded 144-shop business checks
         env:
-          MYSQL_HOST: 127.0.0.1
-          MYSQL_PORT: 3306
-          MYSQL_USER: root
-          MYSQL_PASSWORD: root
-          MYSQL_DATABASE: locallife
+          DB_HOST: 127.0.0.1
+          DB_PORT: "3306"
+          DB_NAME: locallife
+          DB_USERNAME: root
+          DB_PASSWORD: root
           REDIS_HOST: 127.0.0.1
-          REDIS_PORT: 56379
+          REDIS_PORT: "56379"
         run: uv run --locked python -m scripts.check_expanded_data
