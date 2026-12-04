@@ -2,16 +2,20 @@
 
 import json
 import unittest
+from types import SimpleNamespace
 
 import httpx2
 from langchain_core.messages import AIMessage, ToolMessage
+from sqlalchemy import create_engine
 
+from app.api import shops_by_name
 from app.agent.business_client import BusinessAPIClient
 from app.agent.nodes import verify
 from app.agent.run_context import AgentContext, RunBudget
 from app.agent.schemas import DecisionRequest
 from app.agent.tool_agent import run_tool_agent
 from app.agent.trace import READ_ONLY_TOOLS
+from app.database import Database
 from fake_model import ScriptedDecisionModel
 from test_decision_tools import evidence, expense, ok, route, shop, voucher
 
@@ -22,6 +26,53 @@ NAME_PATH = "/api/shop/of/name"
 EVIDENCE_PATH = "/api/shop/1/evidence"
 VOUCHER_PATH = "/api/voucher/list/1"
 EXPENSE_PATH = "/api/voucher/estimate"
+
+
+class CatalogSearchTests(unittest.TestCase):
+    def test_category_opt_in_does_not_change_literal_name_search(self):
+        db = object.__new__(Database)
+        db.engine = create_engine("sqlite://")
+        self.addCleanup(db.engine.dispose)
+        db.execute("CREATE TABLE tb_shop_type(id INTEGER, name TEXT)")
+        db.execute("CREATE TABLE tb_shop(id INTEGER, name TEXT, type_id INTEGER)")
+        db.execute("INSERT INTO tb_shop_type VALUES (1, '家常菜'), (2, '咖啡')")
+        db.execute("INSERT INTO tb_shop VALUES (10, '云岫', 1), (11, '山前', 1), (20, '咖啡', 1), (21, '开门见山', 2)")
+        svc = SimpleNamespace(db=db)
+
+        def matched(keyword, *, category):
+            return [row["id"] for row in shops_by_name(keyword, 1, category, None, svc)["data"]]
+
+        self.assertEqual(matched("家常菜", category=False), [])
+        self.assertEqual(matched("家常菜", category=True), [10, 11, 20])
+        self.assertEqual(matched("云岫", category=True), [10])
+        # Same-named shop is prioritized first while merging category matches.
+        coffee_resp = shops_by_name("咖啡", 1, True, None, svc)
+        self.assertEqual([row["id"] for row in coffee_resp["data"]], [20, 21])
+        self.assertEqual(coffee_resp["meta"]["match"], "category_and_shop")
+        self.assertEqual(coffee_resp["meta"]["typeId"], 2)
+        self.assertEqual(coffee_resp["meta"]["total"], 2)
+        self.assertFalse(coffee_resp["meta"]["hasMore"])
+
+    def test_budget_priority_applies_before_the_first_page(self):
+        db = object.__new__(Database)
+        db.engine = create_engine("sqlite://")
+        self.addCleanup(db.engine.dispose)
+        db.execute("CREATE TABLE tb_shop_type(id INTEGER, name TEXT)")
+        db.execute("CREATE TABLE tb_shop(id INTEGER, name TEXT, type_id INTEGER, avg_price INTEGER)")
+        db.execute("INSERT INTO tb_shop_type VALUES (1, '家常菜')")
+        with db.transaction() as connection:
+            for identifier in range(1, 13):
+                db.execute("INSERT INTO tb_shop VALUES (:id, '云岫', 1, :price)", {
+                    "id": identifier, "price": {11: None, 12: 50}.get(identifier, 51),
+                }, connection=connection)
+        svc = SimpleNamespace(db=db)
+
+        for keyword in ("云岫", "家常菜"):
+            with self.subTest(keyword=keyword):
+                first = shops_by_name(keyword, 1, True, 5050, svc)["data"]
+                second = shops_by_name(keyword, 2, True, 5050, svc)["data"]
+                self.assertEqual([row["id"] for row in first], [12, 11, *range(1, 9)])
+                self.assertEqual([row["id"] for row in second], [9, 10])
 
 
 class DecisionGraphTests(unittest.IsolatedAsyncioTestCase):
@@ -94,13 +145,8 @@ class DecisionGraphTests(unittest.IsolatedAsyncioTestCase):
                     runner=run_tool_agent, model=ToolModel(estimate), budget=RunBudget(), bill_amount_fen=10001,
                     conditions_confirmed=True, allowed_tools=READ_ONLY_TOOLS, trace=None,
                 )
-                expected_paths = [TYPE_PATH, NEARBY_PATH, VOUCHER_PATH]
-                if estimate:
-                    expected_paths.append(EXPENSE_PATH)
-                    self.assertEqual(result["expenses"][0]["estimated_amount"], 9001)
-                else:
-                    self.assertEqual(result["expenses"], [])
-                    self.assertIn("本轮未试算该店的优惠费用。", result["suggestions"][0]["limitations"])
+                expected_paths = [TYPE_PATH, NEARBY_PATH, VOUCHER_PATH, EXPENSE_PATH]
+                self.assertEqual(result["expenses"][0]["estimated_amount"], 9001)
                 self.assertEqual(self.paths, expected_paths)
                 self.assertEqual(result["evidence"], [])
                 self.assertEqual(result["suggestions"][0]["citations"], [])
@@ -178,6 +224,12 @@ class DecisionGraphTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.paths, [TYPE_PATH])
 
     async def test_without_location_uses_name_search(self):
+        def respond(request):
+            self.assertEqual(request.url.params.get("matchCategory"), "true")
+            self.assertEqual(request.url.params.get("budgetPerPersonFen"), "5000")
+            return httpx2.Response(200, json=ok([shop(distance=None)]))
+
+        self.overrides[NAME_PATH] = respond
         result = await self.run_graph(fields={"longitude": None, "latitude": None})
         self.assertEqual(result["status"], "completed")
         self.assertIn(NAME_PATH, self.paths)
@@ -212,7 +264,47 @@ class DecisionGraphTests(unittest.IsolatedAsyncioTestCase):
             self.overrides[f"/api/voucher/list/{i}"] = lambda _: httpx2.Response(200, json=ok([]))
         result = await self.run_graph()
         self.assertEqual([item["shop_id"] for item in result["candidates"]], [1, 2, 3, 4, 5])
-        self.assertIn("本轮只评估接口返回的前 5 家商铺。", result["limitations"])
+        self.assertIn("已筛查 8 家商铺，最多深入评估 5 家。", result["limitations"])
+
+    async def test_budget_screening_checks_whole_page_before_selecting_five(self):
+        rows = [shop(i, None) | {"avgPrice": 150} for i in range(1, 9)]
+        rows[6]["avgPrice"] = 38
+        rows[7]["avgPrice"] = None
+        self.overrides[NAME_PATH] = lambda _: httpx2.Response(200, json=ok(rows))
+        for shop_id in (2, 3):
+            self.overrides[f"/api/shop/{shop_id}/evidence"] = lambda _: httpx2.Response(503)
+        self.overrides["/api/shop/7/evidence"] = lambda _: httpx2.Response(503)
+        self.overrides["/api/voucher/list/7"] = lambda _: httpx2.Response(200, json=ok([]))
+        self.overrides["/api/shop/8/evidence"] = lambda _: httpx2.Response(503)
+        self.overrides["/api/voucher/list/8"] = lambda _: httpx2.Response(200, json=ok([]))
+
+        result = await self.run_graph(fields={"longitude": None, "latitude": None})
+
+        self.assertEqual([shop["shop_id"] for shop in result["candidates"]], [7, 8, 1, 2, 3])
+        self.assertEqual([shop["shop_id"] for shop in result["suggestions"]], [7, 8])
+
+    async def test_nearby_checks_one_more_page_when_nearest_shops_exceed_budget(self):
+        requests = []
+
+        def nearby(request):
+            page = int(request.url.params["current"])
+            requests.append(page)
+            rows = (
+                [shop(i, 100.0 + i) | {"avgPrice": 150} for i in range(1, 6)]
+                if page == 1 else [shop(6, 106.0) | {"avgPrice": 40}]
+            )
+            return httpx2.Response(200, json=ok(rows))
+
+        self.overrides[NEARBY_PATH] = nearby
+        for shop_id in (2, 3, 4, 6):
+            self.overrides[f"/api/shop/{shop_id}/evidence"] = lambda _: httpx2.Response(503)
+        self.overrides["/api/voucher/list/6"] = lambda _: httpx2.Response(200, json=ok([]))
+
+        result = await self.run_graph()
+
+        self.assertEqual(requests, [1, 2])
+        self.assertEqual([row["shop_id"] for row in result["suggestions"]], [6])
+        self.assertEqual(len(result["candidates"]), 5)
 
     async def test_explicit_positive_keyword_survives_separate_exclusion(self):
         result = await self.run_graph(fields={

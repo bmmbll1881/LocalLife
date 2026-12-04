@@ -18,6 +18,7 @@ if str(ROOT) not in sys.path:
 
 import httpx2
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 import app.main as app_main
 from app.agent.session import InMemorySessionStore
@@ -30,15 +31,40 @@ from tests.redis_namespace import NamespacedRedis
 ALICE = {"Authorization": "Bearer eval-token-a"}
 
 _EVAL_SHOPS = [
-    {"id": 1, "name": "美食小馆", "typeId": 1, "address": "测试路 1 号", "avgPrice": 60, "distance": 120.0},
-    {"id": 2, "name": "美食烧烤", "typeId": 1, "address": "测试路 2 号", "avgPrice": 120, "distance": 350.0},
-    {"id": 3, "name": "美食展馆", "typeId": 1, "address": "测试路 3 号", "avgPrice": None, "distance": 450.0},
-    {"id": 4, "name": "休闲茶室", "typeId": 2, "address": "测试路 4 号", "avgPrice": 50, "distance": 200.0},
+    {"id": 1, "name": "湖滨小馆", "typeId": 1, "address": "测试路 1 号", "avgPrice": 60, "distance": 120.0},
+    {"id": 2, "name": "碧水烧烤", "typeId": 1, "address": "测试路 2 号", "avgPrice": 120, "distance": 350.0},
+    {"id": 3, "name": "桂花饭庄", "typeId": 1, "address": "测试路 3 号", "avgPrice": None, "distance": 450.0},
+    {"id": 4, "name": "听雨茶室", "typeId": 2, "address": "测试路 4 号", "avgPrice": 50, "distance": 200.0},
 ]
 _EVAL_TYPES = [
     {"id": 1, "name": "美食", "icon": "types/ms.png", "sort": 1},
     {"id": 2, "name": "休闲", "icon": "types/spa.png", "sort": 2},
 ]
+_FOOD = "两个人想找美食，人均预算100元。"
+_NEARBY = "两个人想找美食，半径20公里，人均预算100元。"
+_EXPENSE = "两个人想找美食，人均预算100元。整桌账单120元，确认按优惠规则试算。"
+_MISSING = "两个人。"
+_OVER_BUDGET = "两个人想找休闲店，人均不超过10元。"
+_UPDATE = "把人均预算改成50元。"
+_NO_MATCH = "两个人用餐，请按店名查找 幻岛栖鲸。"
+_TWO_PEOPLE = {"people": 2, "people_text": "两个人"}
+_FOOD_INTENT = _TWO_PEOPLE | {"preference_text": "美食", "search_keyword": "美食"}
+_BUDGET_100 = {"budget_per_person_yuan": 100, "budget_text": "人均预算100元"}
+_INTENTS = {
+    _FOOD: _FOOD_INTENT | _BUDGET_100,
+    _NEARBY: _FOOD_INTENT | _BUDGET_100 | {"radius_m": 20000, "radius_text": "半径20公里"},
+    _EXPENSE: _FOOD_INTENT | _BUDGET_100,
+    _MISSING: _TWO_PEOPLE,
+    _OVER_BUDGET: _TWO_PEOPLE | {"preference_text": "休闲", "search_keyword": "休闲"},
+    _UPDATE: {"budget_per_person_yuan": 50, "budget_text": "人均预算改成50元"},
+    _NO_MATCH: _TWO_PEOPLE | {"preference_text": "幻岛栖鲸", "search_keyword": "幻岛栖鲸"},
+}
+
+
+class _EvalModel(ScriptedDecisionModel):
+    async def ainvoke(self, messages):
+        prompt = json.loads(messages[-1].content)["text"]
+        return await ScriptedDecisionModel(intent_payload=_INTENTS[prompt]).ainvoke(messages)
 
 
 class _EvalFakeRedis:
@@ -113,7 +139,18 @@ def _mock_business_transport() -> httpx2.MockTransport:
             return httpx2.Response(200, json=ok([s for s in _EVAL_SHOPS if s["typeId"] == tid]))
         if path == "/api/shop/of/name":
             name = request.url.params.get("name", "")
-            return httpx2.Response(200, json=ok([s for s in _EVAL_SHOPS if name in s["name"]]))
+            selected = [s for s in _EVAL_SHOPS if name in s["name"]]
+            if request.url.params.get("matchCategory", "").lower() == "true":
+                types = [row["id"] for row in _EVAL_TYPES if row["name"] == name]
+                if types and not any(shop["name"] == name for shop in _EVAL_SHOPS):
+                    selected = [s for s in _EVAL_SHOPS if s["typeId"] in types]
+            if budget := request.url.params.get("budgetPerPersonFen"):
+                cap = int(budget)
+                selected.sort(key=lambda shop: (
+                    1 if shop["avgPrice"] is None else 2 if shop["avgPrice"] * 100 > cap else 0,
+                    shop["id"],
+                ))
+            return httpx2.Response(200, json=ok(selected))
         if path.startswith("/api/shop/") and path.endswith("/evidence"):
             sid = int(path.split("/")[3])
             items = []
@@ -169,7 +206,7 @@ def _deterministic_harness(orch: str):
     try:
         with TestClient(app_main.app) as client:
             app_main.app.state.agent_orchestration = orch
-            app_main.app.state.agent_model = ScriptedDecisionModel()
+            app_main.app.state.agent_model = _EvalModel()
             orig_async = app_main.app.state.agent_http
             async_mock = httpx2.AsyncClient(base_url="http://locallife.test", transport=_mock_business_transport())
             app_main.app.state.agent_http = async_mock
@@ -216,6 +253,9 @@ def _live_harness(orch: str):
 def _live_harness_stack():
     with ExitStack() as stack:
         server = stack.enter_context(isolated_environment(real_model=True))
+        with server.engine.begin() as conn:
+            conn.execute(text("UPDATE tb_shop SET name=:name WHERE id=:id"),
+                         [{"id": shop["id"], "name": shop["name"]} for shop in _EVAL_SHOPS])
         geo_redis = _redis_client(NamespacedRedis, server.prefix)
         stack.callback(geo_redis.close)
         for shop in _EVAL_SHOPS:
@@ -314,16 +354,7 @@ def _run_case(runner, mode: str, case_name: str) -> dict:
     t0 = time.monotonic()
 
     if case_name == "simple_nearby":
-        resp = runner.post_turn({
-            "conditions": {
-                "people": 2,
-                "preference_text": "美食",
-                "longitude": 120.0,
-                "latitude": 30.0,
-                "radius_m": 20000,
-                "budget_per_person_fen": 10000,
-            },
-        })
+        resp = runner.post_turn({"text": _NEARBY, "location": [120.0, 30.0]})
         metrics = _collect_metrics(runner, resp, round((time.monotonic() - t0) * 1000))
         dec = (resp.json().get("data") or {}).get("decision", {})
         passed = (
@@ -335,11 +366,7 @@ def _run_case(runner, mode: str, case_name: str) -> dict:
         return metrics | {"case": case_name, "mode": mode, "passed": passed, "decision_status": dec.get("status")}
 
     if case_name == "multi_shop_voucher_expense":
-        resp = runner.post_turn({
-            "conditions": {"people": 2, "preference_text": "美食", "budget_per_person_fen": 10000},
-            "bill_amount_fen": 12000,
-            "conditions_confirmed": True,
-        })
+        resp = runner.post_turn({"text": _EXPENSE})
         metrics = _collect_metrics(runner, resp, round((time.monotonic() - t0) * 1000))
         dec = (resp.json().get("data") or {}).get("decision", {})
         has_expense = any(isinstance(s.get("expense"), dict) for s in dec.get("suggestions", []))
@@ -353,7 +380,7 @@ def _run_case(runner, mode: str, case_name: str) -> dict:
         return metrics | {"case": case_name, "mode": mode, "passed": passed, "decision_status": dec.get("status")}
 
     if case_name == "missing_input":
-        resp = runner.post_turn({"conditions": {"people": 2}})
+        resp = runner.post_turn({"text": _MISSING})
         metrics = _collect_metrics(runner, resp, round((time.monotonic() - t0) * 1000))
         dec = (resp.json().get("data") or {}).get("decision", {})
         passed = (
@@ -365,30 +392,30 @@ def _run_case(runner, mode: str, case_name: str) -> dict:
         )
         return metrics | {"case": case_name, "mode": mode, "passed": passed, "decision_status": dec.get("status")}
 
-    if case_name == "budget_exceeded":
-        resp = runner.post_turn({
-            "conditions": {"people": 2, "preference_text": "休闲", "budget_per_person_fen": 1000},
-        })
+    if case_name in ("budget_exceeded", "no_match"):
+        resp = runner.post_turn({"text": _OVER_BUDGET if case_name == "budget_exceeded" else _NO_MATCH})
         metrics = _collect_metrics(runner, resp, round((time.monotonic() - t0) * 1000))
-        dec = (resp.json().get("data") or {}).get("decision", {})
+        data = resp.json().get("data") or {}
+        dec = data.get("decision", {})
         passed = (
             resp.status_code == 200
             and dec.get("status") == "completed"
             and dec.get("suggestions") == []
-            and len(dec.get("candidates", [])) >= 1
+            and not dec.get("errors")
+            and (dec.get("candidates") == [] if case_name == "no_match" else (
+                bool(dec.get("candidates")) and data.get("conditions", {}).get("budget_per_person_fen") == 1000
+            ))
             and metrics["trace_complete"]
         )
         return metrics | {"case": case_name, "mode": mode, "passed": passed, "decision_status": dec.get("status")}
 
     if case_name == "multi_turn_locked_mode":
-        r1 = runner.post_turn({
-            "conditions": {"people": 2, "preference_text": "美食", "budget_per_person_fen": 10000},
-        })
+        r1 = runner.post_turn({"text": _FOOD})
         d1 = (r1.json().get("data") or {})
         t1_done = time.monotonic()
         r2 = runner.post_turn({
             "session_id": d1.get("session_id"),
-            "conditions": {"budget_per_person_fen": 5000},
+            "text": _UPDATE,
         })
         m1 = _collect_metrics(runner, r1, round((t1_done - t0) * 1000))
         m2 = _collect_metrics(runner, r2, round((time.monotonic() - t1_done) * 1000))
@@ -431,7 +458,7 @@ def _run_case(runner, mode: str, case_name: str) -> dict:
 
     if case_name == "idempotent_replay":
         key = f"eval-replay-{mode}-{uuid4().hex[:8]}"
-        body = {"conditions": {"people": 2, "preference_text": "美食"}}
+        body = {"text": _FOOD}
         r1 = runner.post_turn(body, key=key)
         t_rep = time.monotonic()
         r2 = runner.post_turn(body, key=key)
@@ -497,6 +524,7 @@ def run_evaluation(
         "multi_shop_voucher_expense",
         "missing_input",
         "budget_exceeded",
+        "no_match",
         "multi_turn_locked_mode",
         "idempotent_replay",
     ]

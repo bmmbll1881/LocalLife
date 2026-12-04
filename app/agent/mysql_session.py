@@ -489,16 +489,29 @@ class MySQLSessionStore:
     async def session_result(self, user_id, auth_epoch, session_id):
         rows = await _sql(
             self._user_rows, auth_epoch,
-            "SELECT t.result_json, s.state_json, s.expires_at "
-            "FROM tb_agent_session s JOIN tb_agent_turn t USING(user_id, session_id, revision) "
-            f"WHERE {SESSION} AND s.expires_at > UTC_TIMESTAMP(6)",
+            "SELECT t.revision, t.result_json, s.revision AS latest_revision, s.state_json, s.expires_at "
+            "FROM tb_agent_session s JOIN tb_agent_turn t USING(user_id, session_id) "
+            f"WHERE {SESSION} AND s.expires_at > UTC_TIMESTAMP(6) "
+            "AND t.revision BETWEEN s.revision - JSON_LENGTH(s.state_json, '$.turns') + 1 AND s.revision "
+            "ORDER BY t.revision",
             {"user": user_id, "session": session_id},
         )
         if not rows:
             return None
-        row = rows[0]
+        row = rows[-1]
         state = SessionState.model_validate_json(row["state_json"])
-        return {"result": TurnResult.model_validate_json(row["result_json"]),
+        result = TurnResult.model_validate_json(row["result_json"])
+        first_revision = row["latest_revision"] - len(state.turns) + 1
+        receipts = {item["revision"]: item["result_json"] for item in rows}
+        history = []
+        for offset, record in enumerate(state.turns):
+            revision = first_revision + offset
+            receipt = receipts.get(revision)
+            reply = result if revision == row["latest_revision"] else (
+                TurnResult.model_validate_json(receipt) if receipt else None
+            )
+            history.append({"turn_index": record.turn_index, "user_text": record.user_text, "result": reply})
+        return {"result": result, "history": history,
                 "conditions": state.conditions, "expires_at": row["expires_at"].replace(tzinfo=timezone.utc),
                 "turn_limit": self.max_turns}
 

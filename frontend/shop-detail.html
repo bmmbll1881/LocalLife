@@ -44,15 +44,21 @@
         <p v-if="loading" class="page-loading" role="status">正在加载…</p>
         <main class="shell-main">
           <div v-if="shop.id">
-            <div class="cover-strip" aria-label="店铺资料图片">
+            <figure
+              v-if="covers[0]"
+              class="cover-strip no-margin"
+              aria-label="店铺资料图片"
+              :tabindex="covers.length > 1 ? 0 : null"
+            >
               <img
                 v-for="(src,i) in covers"
                 :key="i"
                 :src="image(src)"
-                alt="店铺资料图片"
+                :alt="shop.name+' 店铺资料图片 '+(i+1)"
+                :loading="i === 0 ? 'eager' : 'lazy'"
                 @error="onImageError"
               />
-            </div>
+            </figure>
             <section class="page-body">
               <h2 class="detail-name">{{shop.name}}</h2>
               <dl class="facts">
@@ -70,35 +76,33 @@
                 </div>
                 <div>
                   <dt>参考消费</dt>
-                  <dd>
+                  <dd class="num">
                     {{shop.avgPrice ? '￥'+shop.avgPrice+'（资料记录）' :
                     '未提供'}}
                   </dd>
                 </div>
               </dl>
               <p class="field-hint">
-                资料价格的计价口径及当前营业情况请向店铺确认，不能据此承诺实际费用。
+                计价口径和营业情况请向店铺确认。
               </p>
               <a class="inline-link" :href="'/blog-edit.html?shopId='+shop.id"
-                >记录这家店的体验</a
+                >写这家店的探店笔记</a
               >
             </section>
-            <section class="page-body">
+            <section class="page-body detail-block">
               <h2 class="section-title">优惠资料</h2>
-              <p v-if="voucherError" class="notice-danger" role="alert">
+              <p v-if="voucherError" class="notice notice-danger no-margin" role="alert">
                 {{voucherError}}
               </p>
-              <p v-else-if="!vouchers.length" class="muted">
-                暂无已上架优惠资料。
-              </p>
+              <p v-else-if="!vouchers.length" class="muted">暂无优惠资料</p>
               <article class="voucher" v-for="v in vouchers" :key="v.id">
-                <h3>{{v.title}}</h3>
-                <p>{{v.subTitle}}</p>
-                <p>
+                <h3 class="voucher-title">{{v.title}}</h3>
+                <p v-if="v.subTitle" class="field-hint">{{v.subTitle}}</p>
+                <p class="voucher-amount">
                   资料成本 ￥{{money(v.payValue)}} · 抵扣额
                   ￥{{money(v.actualValue)}}
                 </p>
-                <p class="note-content">{{v.rules || '使用规则未提供'}}</p>
+                <p class="voucher-rules">{{v.rules || '使用规则未提供'}}</p>
                 <p class="field-hint">{{validity(v.validity)}}</p>
                 <p class="field-hint">
                   {{v.beginTime || '起始日期未知'}} — {{v.endTime ||
@@ -108,7 +112,7 @@
                   来源 {{v.source.reference}} · 更新
                   {{date(v.source.updatedAt)}}
                 </p>
-                <ul>
+                <ul v-if="v.limitations && v.limitations.length">
                   <li
                     v-for="(text,i) in v.limitations"
                     :key="i"
@@ -119,10 +123,10 @@
                 </ul>
               </article>
             </section>
-            <section class="page-body">
-              <h2 class="section-title">费用情景计算</h2>
+            <section class="page-body detail-block" aria-labelledby="expense-title">
+              <h2 class="section-title" id="expense-title">费用情景计算</h2>
               <p class="muted">
-                填写你假设的消费总额，仅做整数金额计算；不代表店铺报价，不提供交易。
+                输入假设消费额，按分计算预计费用。实际价格和优惠可用性请向店铺确认。
               </p>
               <form
                 @submit.prevent="calculate"
@@ -136,8 +140,7 @@
                       class="input"
                       v-model.trim="bill"
                       inputmode="decimal"
-                      required
-                      placeholder="填写假设总额" /></label
+                      required /></label
                   ><label class="field"
                     ><span class="field-label">分摊人数</span
                     ><input
@@ -166,9 +169,9 @@
                   ><input
                     type="checkbox"
                     v-model="conditions"
-                  />我仅假设满足资料中的全部适用条件，该假设未经店铺核验。</label
+                  />本次试算假设满足全部优惠条件，实际适用性待店铺确认。</label
                 ><button
-                  class="btn btn-secondary btn-block"
+                  class="btn btn-primary btn-block"
                   type="submit"
                   :disabled="calculating"
                 >
@@ -177,10 +180,10 @@
               </form>
               <div v-if="estimate" class="budget-output" role="status">
                 <p>{{estimate.message}}</p>
-                <p v-if="estimate.estimatedAmount!==undefined">
+                <p v-if="estimate.estimatedAmount!==undefined" class="num">
                   预计总额：￥{{money(estimate.estimatedAmount)}}
                 </p>
-                <p v-if="estimate.perPersonAmount!==undefined">
+                <p v-if="estimate.perPersonAmount!==undefined" class="num">
                   每人均摊：￥{{money(estimate.perPersonAmount)}}（向上取整至分）
                 </p>
                 <ul>
@@ -193,10 +196,10 @@
                 </ul>
               </div>
             </section>
-            <section class="page-body">
+            <section class="page-body detail-block">
               <h2 class="section-title">探店内容来源</h2>
               <p class="muted">
-                以下是用户记录，不是店铺承诺；未接入评论数据。
+                以下笔记由用户发布，未经店铺核验。
               </p>
               <p v-if="evidenceError" role="alert">{{evidenceError}}</p>
               <p v-else-if="!evidence.length" class="empty">

@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Requ
 
 from app.agent.business_client import BusinessAPIClient
 from app.agent.intent import IntentError
-from app.agent.llm import ModelNotConfigured, ModelUsage, current_model_usage
+from app.agent.llm import ModelNotConfigured, ModelUnavailableError, ModelUsage, current_model_usage
 from app.agent.memory import MemoryProfile
 from app.agent.run_context import RunLimitExceeded
 from app.agent.schemas import AgentModel
@@ -105,7 +105,10 @@ async def delete_session(
 async def get_orchestration(request: Request):
     state = request.app.state
     mode = getattr(state, "agent_orchestration", None) or settings.agent_orchestration
-    return {"success": True, "data": {"orchestration": mode}}
+    return {"success": True, "data": {
+        "orchestration": mode,
+        "model_configured": getattr(state, "agent_model", None) is not None,
+    }}
 
 
 @router.get("/traces/{trace_id}")
@@ -218,17 +221,24 @@ async def turn(
             error.message,
             headers=headers | {"X-LocalLife-Agent-Error": errors[0]},
         ) from None
-    except ModelNotConfigured:
+    except (ModelNotConfigured, ModelUnavailableError) as error:
         errors = ("model_unavailable",)
-        message = "Agent 模型暂不可用，请检查模型配置后重试。"
+        message = (
+            "Agent 模型暂不可用，请检查模型配置后重试。"
+            if isinstance(error, ModelNotConfigured)
+            else str(error)
+        )
         await _finish_failed_trace(trace, error_code="model_unavailable", error_message=message)
         raise HTTPException(
-            503, message, headers=headers | {"X-LocalLife-Agent-Error": "model_unavailable"},
+            503, message, headers=headers | usage.headers() | {"X-LocalLife-Agent-Error": "model_unavailable"},
         ) from None
     except IntentError as error:
         errors = ("intent_error",)
         await _finish_failed_trace(trace, error_code="intent_error", error_message=str(error))
-        raise HTTPException(502, "本轮需求提取失败，请重试或使用结构化条件。", headers=headers | usage.headers()) from None
+        raise HTTPException(
+            502, "没能理解这条消息，请换个说法再试。",
+            headers=headers | usage.headers() | {"X-LocalLife-Agent-Error": "intent_error"},
+        ) from None
     except RunLimitExceeded as error:
         errors = (error.code,)
         await _finish_failed_trace(trace, error_code=error.code, error_message=error.message)

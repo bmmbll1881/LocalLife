@@ -43,37 +43,25 @@
         <p v-if="notice" class="notice notice-ok" role="status">{{notice}}</p>
         <p v-if="loading" class="page-loading" role="status">正在加载…</p>
         <main class="shell-main">
-          <article v-if="blog.id">
-            <div class="cover-strip" aria-label="笔记图片">
-              <img
-                v-for="(src,i) in covers"
-                :key="i"
-                :src="image(src)"
-                alt="笔记记录的图片"
-                @error="onImageError"
-              />
-            </div>
-            <div class="page-body">
+          <article v-if="blog.id" aria-labelledby="note-title">
+            <header class="page-body">
+              <h2 class="detail-name" id="note-title">{{blog.title}}</h2>
               <div class="avatar-row">
-                <a :href="'/other-info.html?id='+blog.userId"
-                  aria-label="查看作者主页"
-                  ><img
+                <a class="avatar-row spacer" :href="'/other-info.html?id='+blog.userId">
+                  <img
                     class="message-avatar"
                     :src="image(blog.icon,true)"
-                    alt="笔记作者头像"
+                    alt=""
                     @error="onImageError"
-                /></a>
-                <div class="spacer">
-                  <a
-                    class="inline-link"
-                    :href="'/other-info.html?id='+blog.userId"
-                    >{{blog.name || '用户 '+blog.userId}}</a
-                  >
-                  <p class="field-hint">{{date(blog.createTime)}}</p>
-                </div>
+                  />
+                  <span>
+                    <span class="inline-link">{{blog.name || '用户 '+blog.userId}}</span>
+                    <span class="entry-meta">{{date(blog.createTime)}}</span>
+                  </span>
+                </a>
                 <button
                   v-if="blog.userId!==user.id"
-                  class="btn btn-secondary"
+                  class="btn btn-quiet"
                   type="button"
                   @click="follow"
                   :disabled="following || !followReady"
@@ -81,22 +69,36 @@
                   {{followed?'取消关注':'关注'}}
                 </button>
               </div>
-              <h2 class="detail-name">{{blog.title}}</h2>
+            </header>
+            <figure
+              v-if="covers[0]"
+              class="cover-strip no-margin"
+              aria-label="笔记图片"
+              :tabindex="covers.length > 1 ? 0 : null"
+            >
+              <img
+                v-for="(src,i) in covers"
+                :key="i"
+                :src="image(src)"
+                :alt="'笔记照片 '+(i+1)"
+                :loading="i === 0 ? 'eager' : 'lazy'"
+                @error="onImageError"
+              />
+            </figure>
+            <div class="page-body">
               <p class="note-content">{{content}}</p>
-              <p class="notice notice-warn no-margin">
-                这是用户记录，未经店铺核验，不代表店铺承诺。
-              </p>
+              <p class="field-hint">用户笔记，未经店铺核验。</p>
               <a
                 v-if="shop.id"
                 class="note-detail-shop"
                 :href="'/shop-detail.html?id='+shop.id"
                 ><img
                   :src="image(util.splitImages(shop.images)[0])"
-                  alt="关联店铺图片"
+                  alt=""
                   @error="onImageError"
                 /><span
                   >{{shop.name}}<span class="field-hint"
-                    >查看店铺资料与其他笔记来源</span
+                    >查看店铺资料与其他探店笔记</span
                   ></span
                 ></a
               >
@@ -106,21 +108,21 @@
                   class="btn"
                   :class="blog.isLiked?'btn-primary':'btn-secondary'"
                   type="button"
-                  :aria-pressed="Boolean(blog.isLiked)"
+                  :aria-pressed="blog.isLiked ? 'true' : 'false'"
                   @click="like"
                   :disabled="liking"
                 >
-                  <icon name="heart"></icon> {{blog.isLiked?'取消点赞':'点赞'}}
+                  <icon name="heart" aria-hidden="true"></icon> {{blog.isLiked?'取消点赞':'点赞'}}
                   · {{blog.liked || 0}}
                 </button>
               </div>
             </div>
           </article>
-          <section v-if="blog.id" class="page-body">
+          <section v-if="blog.id" class="page-body detail-block">
             <h2 class="section-title">最近点赞的用户</h2>
             <p v-if="likesError" role="alert">{{likesError}}</p>
             <p v-else-if="!loading && !likes.length" class="muted">
-              暂无点赞记录。
+              暂无点赞记录
             </p>
             <div class="actions">
               <a
@@ -135,9 +137,6 @@
                   @error="onImageError"
               /></a>
             </div>
-            <p class="field-hint">
-              最多展示最近 5 位用户。暂未接入评论功能，不展示示例评价。
-            </p>
           </section>
           <section v-if="error&&!loading" class="page-body">
             <button class="btn btn-secondary" type="button" @click="load">

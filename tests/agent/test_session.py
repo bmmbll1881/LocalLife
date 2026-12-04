@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta, timezone
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from pydantic import ValidationError
@@ -42,7 +42,7 @@ class FakeClient:
     async def list_shop_types(self):
         return {"items": self.categories}
 
-    async def search_shops(self, keyword, current=1):
+    async def search_shops(self, keyword, current=1, *, budget_per_person_fen=None):
         self.searches.append(keyword)
         if self.gate is not None:
             self.started.set()
@@ -601,6 +601,70 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValidationError):
             TurnRequest(user_id=1, bill_amount_fen=100, clear_fields=["bill_amount_fen"], orchestration="single_agent")
 
+    async def test_chat_can_remove_conditions_and_confirm_scenario_separately(self):
+        store, client = self.make_store(), self.make_client()
+        await run_turn(
+            store, client, self.request(conditions=DecisionRequest(
+                people=2, preference_text="火锅", budget_per_person_fen=10000,
+                longitude=120.0, latitude=30.0, radius_m=2000,
+            )), model=self.model(),
+        )
+        edited = await run_turn(store, client, self.request(
+            text="不限预算，取消半径，不使用当前位置，整桌账单200.05元",
+        ), model=self.model())
+        self.assertEqual(edited.turn_index, 2)
+        self.assertEqual(edited.conditions.people, 2)
+        self.assertIsNone(edited.conditions.budget_per_person_fen)
+        self.assertIsNone(edited.conditions.radius_m)
+        self.assertIsNone(edited.conditions.longitude)
+        self.assertEqual(edited.bill_amount_fen, 20005)
+        self.assertFalse(edited.conditions_confirmed)
+
+        confirmed = await run_turn(store, client, self.request(
+            text="确认按优惠规则试算",
+        ), model=self.model())
+        self.assertTrue(confirmed.conditions_confirmed)
+        self.assertEqual(confirmed.bill_amount_fen, 20005)
+
+        cleared = await run_turn(store, client, self.request(text="取消账单"), model=self.model())
+        self.assertIsNone(cleared.bill_amount_fen)
+        self.assertFalse(cleared.conditions_confirmed)
+        no_bill = await run_turn(store, client, self.request(text="确认按优惠规则试算"), model=self.model())
+        self.assertEqual(no_bill.decision["missing"], ["bill_amount_fen"])
+        self.assertFalse(no_bill.conditions_confirmed)
+
+    async def test_budget_ambiguity_asks_before_searching_with_old_cap(self):
+        store, client = self.make_store(), self.make_client()
+        await run_turn(store, client, self.request(conditions=DecisionRequest(
+            people=2, preference_text="火锅", budget_per_person_fen=10000,
+        )), model=self.model())
+        client.searches.clear()
+        result = await run_turn(store, client, self.request(text="人均80到120元"), model=self.model({
+            "budget_per_person_yuan": 80, "budget_text": "人均80",
+        }))
+        self.assertEqual(result.decision["status"], "needs_input")
+        self.assertEqual(result.decision["missing"], ["budget_per_person_fen"])
+        self.assertEqual(client.searches, [])
+        self.assertEqual((await self.state(store)).conditions.budget_per_person_fen, 10000)
+        followup = await run_turn(store, client, self.request(text="80 元"), model=self.model())
+        self.assertEqual(followup.conditions.budget_per_person_fen, 8000)
+        self.assertEqual(followup.decision["status"], "completed")
+
+    async def test_legacy_turn_keeps_label_and_reports_actual_mode_on_continuation(self):
+        store, client = self.make_store(), self.make_client()
+        first = await run_turn(store, client, self.request(conditions=DecisionRequest(
+            people=2, preference_text="火锅",
+        )), model=self.model())
+        async with store.acquire(1, first.session_id) as session:
+            session.state.turns[0].orchestration = "pipeline"
+        with patch("app.agent.session.run_multi_agent", new=AsyncMock()) as multi:
+            next_turn = await run_turn(store, client, self.request(
+                orchestration="multi_agent", conditions=DecisionRequest(people=3),
+            ), model=self.model())
+        multi.assert_not_awaited()
+        self.assertEqual(next_turn.orchestration, "single_agent")
+        self.assertEqual([turn.orchestration for turn in (await self.state(store)).turns], ["pipeline", "single_agent"])
+
     async def test_resending_unchanged_preference_preserves_search_keyword(self):
         client = self.make_client(categories=[
             {"type_id": 1, "name": "日料"}, {"type_id": 2, "name": "烧烤"},
@@ -648,7 +712,8 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         initial_state = await self.state(store)
         second = await run_turn(
             store, client,
-            self.request(reset=True, conditions=DecisionRequest(people=4, preference_text="火锅")),
+            self.request(reset=True, orchestration="multi_agent",
+                         conditions=DecisionRequest(people=4, preference_text="火锅")),
             model=self.model(),
         )
         reset_state = await self.state(store)
@@ -656,6 +721,33 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reset_state.created_at, initial_state.created_at)
         self.assertEqual(second.turn_index, 1)
         self.assertEqual(len(reset_state.turns), 1)
+        self.assertEqual(second.orchestration, first.orchestration)
+        self.assertEqual(reset_state.turns[0].orchestration, first.orchestration)
+
+    async def test_unextracted_budget_is_reported_in_decision_limitations(self):
+        store, client = self.make_store(), self.make_client()
+        for text, expected_warning in (
+            ("吃火锅", False),
+            ("两人100米内找火锅", False),
+            ("我们两个人20分钟后吃火锅", False),
+            ("我们二十一个人20分钟后吃火锅", False),
+            ("吃火锅，预算200", True),
+            ("吃火锅，每个人两百", True),
+            ("吃火锅，花费200元", True),
+            ("吃火锅，200/位", True),
+        ):
+            with self.subTest(text=text):
+                turn = await run_turn(
+                    store, client, self.request(text=text),
+                    model=self.model({
+                        "preference_text": "火锅",
+                    }),
+                )
+                self.assertIsNone(turn.conditions.budget_per_person_fen)
+                self.assertEqual(
+                    any("未识别到人均预算" in item for item in turn.decision["limitations"]),
+                    expected_warning,
+                )
 
     async def test_needs_input_and_failed_turns_count_toward_max_turns(self):
         store1, client1 = self.make_store(max_turns=1), self.make_client()
@@ -879,3 +971,9 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(without_memory.memory, [])
         self.assertIsNone(without_memory.conditions.budget_per_person_fen)
         self.assertIsNone(without_memory.conditions.radius_m)
+        back_on = await run_turn(
+            store3, client3, self.request(conditions=DecisionRequest(people=4), memory_enabled=True),
+            model=self.model(),
+        )
+        self.assertIsNone(back_on.conditions.budget_per_person_fen)
+        self.assertEqual(back_on.conditions.radius_m, 900)

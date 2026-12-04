@@ -195,17 +195,19 @@ class BusinessAPIClient:
         keyword: str,
         *,
         current: int = 1,
+        budget_per_person_fen: int | None = None,
     ) -> ShopSearchPage:
         args = SearchShopsInput(
             keyword=keyword,
             current=current,
+            budget_per_person_fen=budget_per_person_fen,
         )
+        params = {"name": args.keyword, "current": args.current, "matchCategory": "true"}
+        if args.budget_per_person_fen is not None:
+            params["budgetPerPersonFen"] = args.budget_per_person_fen
         payload = await self._get_json(
             "/api/shop/of/name",
-            params={
-                "name": args.keyword,
-                "current": args.current,
-            },
+            params=params,
         )
         return self._parse(
             parse_shop_search_response,

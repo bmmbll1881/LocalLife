@@ -20,23 +20,25 @@
       <button class="appbar-icon" type="button" @click="goBack" aria-label="返回">
         <icon name="back"></icon>
       </button>
-      <h1 class="appbar-title">登录 LocalLife</h1>
+      <span class="appbar-title">LocalLife</span>
     </header>
 
     <main class="shell-main">
       <div class="auth">
-        <p class="auth-lead">用手机号登录。验证码登录的号码会直接开通账号；设过密码的账号可以直接用密码登录。</p>
+        <h1 class="auth-title">登录或注册</h1>
+        <p v-if="verificationCode === null" class="auth-lead" role="status">正在加载登录方式…</p>
+        <p v-else class="auth-lead">{{ verificationCode ? '手机号验证码登录会自动开通账号；设置过密码后，也可以直接用密码登录。' : '用账号密码登录，或注册新账号。本服务未启用短信验证码。' }}</p>
 
-        <div class="auth-tabs" role="tablist" aria-label="登录方式">
-          <button class="auth-tab" type="button" role="tab" :aria-selected="mode === 'code'" @click="switchMode('code')">验证码登录</button>
-          <button class="auth-tab" type="button" role="tab" :aria-selected="mode === 'password'" @click="switchMode('password')">密码登录</button>
-          <button class="auth-tab" type="button" role="tab" :aria-selected="mode === 'register'" @click="switchMode('register')">注册</button>
+        <div v-if="verificationCode !== null" class="auth-tabs" role="tablist" aria-label="登录方式">
+          <button v-if="verificationCode" class="auth-tab" type="button" role="tab" :aria-selected="mode === 'code' ? 'true' : 'false'" @click="switchMode('code')">验证码登录</button>
+          <button class="auth-tab" type="button" role="tab" :aria-selected="mode === 'password' ? 'true' : 'false'" @click="switchMode('password')">密码登录</button>
+          <button class="auth-tab" type="button" role="tab" :aria-selected="mode === 'register' ? 'true' : 'false'" @click="switchMode('register')">注册</button>
         </div>
 
         <p class="notice notice-danger auth-error" v-if="error" role="alert">{{ error }}</p>
         <p class="notice notice-ok auth-error" v-else-if="notice" role="status">{{ notice }}</p>
 
-        <form @submit.prevent="submit">
+        <form v-if="verificationCode !== null" @submit.prevent="submit" :aria-busy="busy">
           <label class="field">
             <span class="field-label">手机号</span>
             <input class="input" type="tel" inputmode="numeric" autocomplete="tel"
@@ -52,7 +54,7 @@
                 {{ counting ? countdown + ' 秒后重发' : '发送验证码' }}
               </button>
             </div>
-            <span class="field-hint" v-if="sentCode">本次验证码 {{ sentCode }}，两分钟内有效。</span>
+            <span class="field-hint" v-if="sentCode" role="status">本次验证码 {{ sentCode }}，两分钟内有效。</span>
           </label>
 
           <label class="field" v-if="mode === 'password'">
@@ -68,10 +70,10 @@
           </label>
 
           <label class="field" v-if="mode === 'register' || mode === 'reset'">
-            <span class="field-label">{{ mode === 'reset' ? '新密码' : '密码' }}</span>
-            <input class="input" type="password" :autocomplete="mode === 'reset' ? 'new-password' : 'new-password'"
-                   v-model="form.newPassword" placeholder="至少 8 位，含字母和数字" required>
-            <span class="field-hint">至少 8 位，需要同时包含字母和数字。</span>
+            <span class="field-label">{{ mode === 'reset' ? '新密码' : '设置密码' }}</span>
+            <input class="input" type="password" autocomplete="new-password"
+                   v-model="form.newPassword" :placeholder="mode === 'reset' ? '设置新密码' : '设置登录密码'" required>
+            <span class="field-hint">至少 8 位，需同时包含字母和数字</span>
           </label>
 
           <label class="field" v-if="mode === 'reset'">
@@ -85,21 +87,21 @@
             <span>我已阅读并同意《LocalLife 用户服务协议》与《隐私政策》。</span>
           </label>
 
-          <button class="btn btn-primary btn-block" type="submit" :disabled="busy" style="margin-top: var(--space-4)">
-            {{ busy ? '处理中' : submitLabel }}
+          <button class="btn btn-primary btn-block" type="submit" :disabled="busy">
+            {{ busy ? busyLabel : submitLabel }}
           </button>
         </form>
 
-        <p class="auth-switch" v-if="mode === 'password'">
+        <p class="auth-switch" v-if="verificationCode && mode === 'password'">
           忘记密码？<a class="auth-link" href="#" @click.prevent="switchMode('reset')">用验证码重置</a>
         </p>
-        <p class="auth-switch" v-if="mode === 'code'">
+        <p class="auth-switch" v-if="verificationCode && mode === 'code'">
           已设密码？<a class="auth-link" href="#" @click.prevent="switchMode('password')">改用密码登录</a>
         </p>
-        <p class="auth-switch" v-if="mode === 'register'">
-          已有账号？<a class="auth-link" href="#" @click.prevent="switchMode('code')">去登录</a>
+        <p class="auth-switch" v-if="verificationCode !== null && mode === 'register'">
+          已有账号？<a class="auth-link" href="#" @click.prevent="switchMode(verificationCode ? 'code' : 'password')">去登录</a>
         </p>
-        <p class="auth-switch" v-if="mode === 'reset'">
+        <p class="auth-switch" v-if="verificationCode && mode === 'reset'">
           <a class="auth-link" href="#" @click.prevent="switchMode('password')">返回密码登录</a>
         </p>
       </div>
@@ -116,6 +118,7 @@
     el: "#app",
     data: {
       mode: "code",
+      verificationCode: null,
       busy: false,
       counting: false,
       countdown: 60,
@@ -138,12 +141,23 @@
         if (this.mode === "reset") return "重置密码";
         return "登录";
       },
+      busyLabel() {
+        if (this.mode === "register") return "正在注册";
+        if (this.mode === "reset") return "正在重置";
+        return "正在登录";
+      },
     },
     created() {
       const requested = util.getUrlParam("mode");
       if (["code", "password", "register", "reset"].includes(requested)) {
         this.mode = requested;
       }
+      axios.get("/user/auth-methods")
+        .then(({ data }) => {
+          this.verificationCode = data?.verificationCode !== false;
+          if (!this.verificationCode && ["code", "reset"].includes(this.mode)) this.switchMode("password");
+        })
+        .catch(() => { this.verificationCode = true; });
     },
     methods: {
       switchMode(mode) {

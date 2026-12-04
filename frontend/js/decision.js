@@ -1,5 +1,10 @@
 const decisionStorage = "locallife.decision";
 const decisionPage = "/decision.html";
+const decisionPrompts = [
+  { icon: "cup-hot", label: "两人吃火锅", text: "两个人想吃火锅，人均预算 100 元，有什么推荐？" },
+  { icon: "people", label: "朋友聚餐", text: "四个人想找中餐馆聚餐，人均预算 120 元，有什么推荐？" },
+  { icon: "wallet2", label: "人均预算 50 元", text: "两个人想找餐馆，人均预算 50 元，有什么推荐？" },
+];
 
 function fen(value) {
   if (value === "") return null;
@@ -12,20 +17,6 @@ function fen(value) {
   return cents;
 }
 
-function editable(result) {
-  const conditions = result?.explicit_conditions || result?.conditions || {};
-  return {
-    preference: conditions.preference_text ?? "",
-    people: conditions.people ?? "",
-    budget: conditions.budget_per_person_fen == null ? "" : (conditions.budget_per_person_fen / 100).toFixed(2),
-    longitude: conditions.longitude ?? "",
-    latitude: conditions.latitude ?? "",
-    radius: conditions.radius_m ?? "",
-    bill: result?.bill_amount_fen == null ? "" : (result.bill_amount_fen / 100).toFixed(2),
-    confirmed: result?.conditions_confirmed ?? false,
-  };
-}
-
 function editableProfile(profile = {}) {
   return {
     category: profile.category ?? "",
@@ -33,6 +24,23 @@ function editableProfile(profile = {}) {
     radius: profile.radius_m ?? "",
     dietary: profile.dietary_preferences ?? "",
   };
+}
+
+function restoredTurns(detail, lastMessage) {
+  const latest = detail.result;
+  const history = (detail.history || []).map((turn) => ({
+    index: turn.turn_index,
+    reply: turn.turn_index === latest?.turn_index ? latest : turn.result,
+    text: turn.user_text || (lastMessage?.turnIndex === turn.turn_index ? lastMessage.text : ""),
+  }));
+  if (latest && !history.some((turn) => turn.index === latest.turn_index)) {
+    history.push({
+      index: latest.turn_index,
+      reply: latest,
+      text: lastMessage?.turnIndex === latest.turn_index ? lastMessage.text : "",
+    });
+  }
+  return history;
 }
 
 async function decisionRequest(path, options = {}, timeout = 35000) {
@@ -91,11 +99,16 @@ new Vue({
     busy: false,
     exhausted: false,
     error: "",
-    result: null,
+    turns: [],
+    prompts: decisionPrompts,
+    message: "",
     pending: null,
+    stagedLocation: null,
+    clearLocationOnSend: false,
+    locating: false,
+    locationRequest: 0,
+    locationMessage: "",
     useMemory: false,
-    orchestration: "",
-    legacyModeNote: "",
     lastErrorTraceId: "",
     accountBusy: false,
     accountNotice: "",
@@ -105,15 +118,31 @@ new Vue({
     memories: [],
     memoriesBefore: null,
     profileForm: editableProfile(),
-    form: editable(null),
   },
   computed: {
-    decision() { return this.result?.decision; },
-    limitations() { return [...new Set(this.decision?.limitations || [])]; },
-    allCandidatesOverBudget() {
-      const candidates = this.decision?.candidates;
-      return Boolean(candidates?.length) &&
-        candidates.every((shop) => shop.budget_match?.status === "over_budget");
+    result() { return this.turns.at(-1)?.reply ?? null; },
+    hasSessionLocation() {
+      const conditions = this.result?.explicit_conditions || this.result?.conditions;
+      return conditions?.longitude != null && conditions.latitude != null;
+    },
+    locationStatus() {
+      if (this.locationMessage) {
+        return !this.locating && this.hasSessionLocation && !this.clearLocationOnSend
+          ? `${this.locationMessage} 本对话仍使用之前的位置，可选择「不用位置」。`
+          : this.locationMessage;
+      }
+      if (this.stagedLocation) return "已获取位置，将随下一条消息发送。";
+      if (this.clearLocationOnSend) return "将在下一条消息中移除本对话的位置。";
+      if (this.hasSessionLocation) return "本对话继续使用已提供的位置。";
+      return "定位可选，用于按距离找店。";
+    },
+  },
+  watch: {
+    message(text) {
+      if (!this.ready || this.pending) return;
+      try {
+        if (text || sessionStorage.getItem(decisionStorage)) this.save();
+      } catch (_) { /* Posting still checks storage before sending. */ }
     },
   },
   mounted() { this.initialize(); },
@@ -136,12 +165,12 @@ new Vue({
           if (!(error instanceof SyntaxError)) throw error;
         }
         if (cached?.owner === this.owner) {
-          let restored = null;
+          let detail = null;
           let expired = false;
           if (cached.sessionId) {
             try {
               const path = `/api/agent/sessions/detail?session_id=${encodeURIComponent(cached.sessionId)}`;
-              restored = (await decisionRequest(path, {}, 8000)).result;
+              detail = await decisionRequest(path, {}, 8000);
             } catch (error) {
               if (error.status !== 404) throw error;
               expired = true;
@@ -149,26 +178,28 @@ new Vue({
               this.error = "会话已过期，请开始新会话。";
             }
           }
-          this.result = restored;
+          this.turns = detail ? restoredTurns(detail, cached.lastMessage) : [];
           this.pending = expired || !cached.pending?.createdAt || Date.now() - cached.pending.createdAt >= 3600000
             ? null : cached.pending;
-          this.exhausted = !expired && cached.exhausted === true;
-          this.form = { ...editable(this.result), ...this.pending?.form };
-          this.syncOrchestration(this.result);
+          this.message = this.pending ? "" : (cached.draft || "");
+          this.exhausted = !expired && (cached.exhausted === true || this.result?.turn_index >= detail?.turn_limit);
           if (this.pending) this.error = "上次提交的结果待确认，可以重试本轮。";
           if (this.exhausted) this.error = "会话轮次已达上限，请开始新会话。";
         } else {
           sessionStorage.removeItem(decisionStorage);
         }
-        if (!this.orchestration) await this.loadOrchestration();
         this.ready = true;
+        if (this.turns.length) this.scrollToLatestReply();
       } catch (error) {
         this.error = error.message;
       }
     },
     save() {
+      const latest = this.turns.at(-1);
       sessionStorage.setItem(decisionStorage, JSON.stringify({
         owner: this.owner, sessionId: this.result?.session_id, pending: this.pending, exhausted: this.exhausted,
+        lastMessage: latest?.text ? { turnIndex: latest.index, text: latest.text } : undefined,
+        draft: !this.pending && this.message ? this.message : undefined,
       }));
     },
     yuan(cents) { return `¥${(cents / 100).toFixed(2)}`; },
@@ -178,26 +209,6 @@ new Vue({
         single_agent: "Single Agent（单智能体）",
         multi_agent: "Multi Agent（多智能体协同）",
       }[mode] || mode || "未知";
-    },
-    syncOrchestration(result) {
-      const mode = result?.orchestration;
-      if (mode === "single_agent" || mode === "multi_agent") {
-        this.orchestration = mode;
-        this.legacyModeNote = "";
-      } else if (mode) {
-        this.orchestration = mode;
-        this.legacyModeNote = `历史会话使用旧版编排模式（${mode}），本轮继续按该模式读取。`;
-      } else {
-        this.legacyModeNote = "";
-      }
-    },
-    async loadOrchestration() {
-      try {
-        const { data } = await axios.get("/api/agent/orchestration");
-        this.orchestration = data.data.orchestration;
-      } catch (error) {
-        this.orchestration = "";
-      }
     },
     async accountAction(action) {
       if (this.accountBusy || this.busy) return;
@@ -234,15 +245,19 @@ new Vue({
     restoreSession(sessionId) {
       if (this.pending) return;
       return this.accountAction(async () => {
-        const { result, conditions, turn_limit: turnLimit } = await decisionRequest(`/api/agent/sessions/detail?session_id=${encodeURIComponent(sessionId)}`);
-        this.result = result;
-        this.form = editable({ ...result, explicit_conditions: conditions });
-        this.syncOrchestration(result);
+        const detail = await decisionRequest(`/api/agent/sessions/detail?session_id=${encodeURIComponent(sessionId)}`);
+        const sameSession = this.result?.session_id === sessionId;
+        const latest = this.turns.at(-1);
+        this.turns = restoredTurns(detail, sameSession && latest ? { turnIndex: latest.index, text: latest.text } : null);
+        if (!sameSession) this.message = "";
+        this.resetLocation();
         this.lastErrorTraceId = "";
-        this.exhausted = result.turn_index >= turnLimit;
+        this.exhausted = detail.result.turn_index >= detail.turn_limit;
         this.error = "";
         this.save();
-        this.accountNotice = `已恢复第 ${result.turn_index} 轮。`;
+        this.accountNotice = `已恢复第 ${detail.result.turn_index} 轮。`;
+        window.bootstrap.Offcanvas.getInstance("#decision-sidebar")?.hide();
+        this.scrollToLatestReply();
       });
     },
     removeSession(sessionId) {
@@ -253,14 +268,13 @@ new Vue({
         });
         this.savedSessions = this.savedSessions.filter((session) => session.session_id !== sessionId);
         if (this.result?.session_id === sessionId) {
-          this.result = null;
+          this.turns = [];
+          this.message = "";
           this.pending = null;
+          this.resetLocation();
           this.exhausted = false;
           this.error = "";
           this.lastErrorTraceId = "";
-          this.orchestration = "";
-          this.legacyModeNote = "";
-          this.form = editable(null);
           sessionStorage.removeItem(decisionStorage);
         }
         this.accountNotice = "已删除这条会话。";
@@ -317,75 +331,112 @@ new Vue({
         unknown: "本轮评估时有效期未知 · 尚未确认可用",
       }[status];
     },
-    citations(shop) {
-      const page = this.decision.evidence.find((item) => item.shop_id === shop.shop_id);
+    allCandidatesOverBudget(decision) {
+      return Boolean(decision.candidates?.length) &&
+        decision.candidates.every((shop) => shop.budget_match?.status === "over_budget");
+    },
+    citations(decision, shop) {
+      const page = decision.evidence.find((item) => item.shop_id === shop.shop_id);
       return (page?.items || []).filter((note) => shop.citations.includes(`blog:${note.source_id}`));
     },
-    knowledgeCitations(shop) {
-      const knowledge = this.decision.evidence.find((item) => item.shop_id === shop.shop_id)?.knowledge;
+    knowledgeCitations(decision, shop) {
+      const knowledge = decision.evidence.find((item) => item.shop_id === shop.shop_id)?.knowledge;
       return (knowledge?.citations || []).filter((item) => shop.citations.includes(item.reference));
     },
-    vouchers(shop) {
-      const page = this.decision.vouchers.find((item) => item.shop_id === shop.shop_id);
+    vouchers(decision, shop) {
+      const page = decision.vouchers.find((item) => item.shop_id === shop.shop_id);
       return (page?.items || []).filter((voucher) => shop.voucher_ids.includes(voucher.voucher_id));
     },
+    scrollToLatestReply() {
+      this.$nextTick(() => this.$refs.replies?.at(-1)?.scrollIntoView({ block: "nearest" }));
+    },
     startNew() {
-      if (this.busy) return;
-      this.result = null;
+      if (this.busy || this.accountBusy) return;
+      this.turns = [];
+      this.message = "";
       this.pending = null;
+      this.resetLocation();
       this.exhausted = false;
       this.error = "";
       this.lastErrorTraceId = "";
-      this.orchestration = "";
-      this.legacyModeNote = "";
-      this.form = editable(null);
       sessionStorage.removeItem(decisionStorage);
+      this.$nextTick(() => this.$refs.composer?.focus());
+    },
+    resetLocation() {
+      this.locationRequest += 1;
+      this.stagedLocation = null;
+      this.clearLocationOnSend = false;
+      this.locating = false;
+      this.locationMessage = "";
+    },
+    useCurrentLocation() {
+      if (!navigator.geolocation) {
+        this.locationMessage = "浏览器不支持定位。";
+        return;
+      }
+      const request = ++this.locationRequest;
+      this.locationMessage = "正在获取位置…";
+      this.locating = true;
+      navigator.geolocation.getCurrentPosition(({ coords }) => {
+        if (request !== this.locationRequest) return;
+        this.locating = false;
+        if (!Number.isFinite(coords.longitude) || Math.abs(coords.longitude) > 180 ||
+            !Number.isFinite(coords.latitude) || Math.abs(coords.latitude) > 85.05112878) {
+          this.locationMessage = "当前位置超出距离检索范围。";
+          return;
+        }
+        this.stagedLocation = [coords.longitude, coords.latitude];
+        this.clearLocationOnSend = false;
+        this.locationMessage = "";
+      }, ({ code }) => {
+        if (request !== this.locationRequest) return;
+        this.locating = false;
+        this.locationMessage = code === 1
+          ? "未授权定位。"
+          : "暂时无法定位。";
+      }, { timeout: 10000, maximumAge: 0, enableHighAccuracy: false });
+    },
+    dropLocation() {
+      this.resetLocation();
+      this.clearLocationOnSend = this.hasSessionLocation;
+    },
+    choosePrompt(text) {
+      this.message = text;
+      this.$refs.composer?.focus();
+    },
+    sendOnEnter(event) {
+      if (event.isComposing || event.keyCode === 229 || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+      event.preventDefault();
+      this.submit();
     },
     submit() {
-      if (this.busy || this.accountBusy || this.pending || this.exhausted) return;
+      if (this.busy || this.accountBusy || this.pending || this.exhausted || this.locating) return;
+      const text = this.message.trim();
+      if (!text) return;
       this.error = "";
       this.lastErrorTraceId = "";
       try {
-        const { preference, people, budget, longitude, latitude, radius, bill, confirmed } = this.form;
-        if ((longitude === "") !== (latitude === "")) throw new Error("请一起填写经度和纬度。");
-        const conditions = Object.fromEntries(Object.entries({
-          preference_text: preference || null,
-          people: people === "" ? null : Number(people),
-          budget_per_person_fen: fen(budget),
-          longitude: longitude === "" ? null : Number(longitude),
-          latitude: latitude === "" ? null : Number(latitude),
-          radius_m: radius === "" ? null : Number(radius),
-        }).filter(([, value]) => value !== null));
-        const body = { conditions, conditions_confirmed: confirmed };
-        const previous = this.result?.explicit_conditions || this.result?.conditions || null;
-        if (previous) {
-          const clearFields = [];
-          if (budget === "" && previous.budget_per_person_fen != null) clearFields.push("budget_per_person_fen");
-          if (radius === "" && previous.radius_m != null) clearFields.push("radius_m");
-          if (longitude === "" && latitude === "" && (previous.longitude != null || previous.latitude != null)) {
-            clearFields.push("location");
-          }
-          if (bill === "" && this.result?.bill_amount_fen != null) clearFields.push("bill_amount_fen");
-          if (clearFields.length) body.clear_fields = clearFields;
-        }
+        const body = { text };
         if (this.useMemory) body.memory_enabled = true;
         if (this.result) body.session_id = this.result.session_id;
-        if (bill !== "") body.bill_amount_fen = fen(bill);
-        const pending = { key: crypto.randomUUID(), body, form: { ...this.form }, createdAt: Date.now() };
-        this.pending = pending;
+        if (this.stagedLocation) body.location = this.stagedLocation;
+        if (this.clearLocationOnSend) body.clear_fields = ["location"];
+        this.pending = { key: crypto.randomUUID(), body, createdAt: Date.now() };
         try {
           this.save();
         } catch (error) {
           this.pending = null;
           throw new Error("浏览器无法保存本轮请求，请检查会话存储后重试。");
         }
+        this.message = "";
+        this.resetLocation();
         this.send();
       } catch (error) {
         this.error = error.message;
       }
     },
     async send() {
-      if (this.busy || !this.pending) return;
+      if (this.busy || this.accountBusy || !this.pending) return;
       this.error = "";
       this.busy = true;
       try {
@@ -402,15 +453,23 @@ new Vue({
           location.replace(`/login.html?next=${encodeURIComponent(decisionPage)}`);
           return;
         }
-        this.result = result;
+        const turn = { index: result.turn_index, reply: result, text: body.text || "" };
+        if (this.result?.session_id !== result.session_id || this.result.turn_index < result.turn_index) {
+          this.turns.push(turn);
+        } else if (this.result.turn_index === result.turn_index) {
+          this.turns.splice(-1, 1, turn);
+        }
         this.pending = null;
         this.lastErrorTraceId = "";
-        this.form = editable(this.result);
-        this.syncOrchestration(this.result);
         this.save();
+        this.scrollToLatestReply();
       } catch (error) {
         if (error.budgetTimeout || error.status === 422 ||
-            ["max_turns_exceeded", "model_unavailable", "idempotency_conflict", "idempotency_expired"].includes(error.code)) {
+            ["max_turns_exceeded", "model_unavailable", "intent_error", "idempotency_conflict", "idempotency_expired"].includes(error.code)) {
+          const recoverable = this.pending?.body;
+          this.message = recoverable?.text || "";
+          this.stagedLocation = recoverable?.location || null;
+          this.clearLocationOnSend = recoverable?.clear_fields?.includes("location") || false;
           this.pending = null;
           this.exhausted = error.code === "max_turns_exceeded";
           this.save();

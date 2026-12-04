@@ -4,7 +4,7 @@
 
 **Python · FastAPI · LangGraph · MySQL · Redis**
 
-[看演示](docs/demo.md#快速预览) · [本地运行](#本地运行) · [验收与复现](#验收与复现)
+[看演示](docs/demo.md#现场顺序) · [本地运行](#本地运行) · [验收与复现](#验收与复现)
 
 ## 能力边界
 
@@ -117,34 +117,43 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start-backend.ps1 -StartRedis
 
 ### Docker 启动
 
-使用 Docker Desktop 的 Linux 引擎。Compose 在 `127.0.0.1:18081` 提供应用，MySQL 与 Redis 在项目网络内运行，数据库初始化和迁移完成后启动应用。
+使用 Docker Desktop 的 Linux 引擎。复制 `.env.example` 为 `.env` 后填写 `LOCALLIFE_AGENT_MODEL`、`LOCALLIFE_AGENT_API_KEY`，使用兼容服务时同时填 `LOCALLIFE_AGENT_BASE_URL`。Compose 在 `127.0.0.1:18081` 提供应用，MySQL 与 Redis 在项目网络内运行，数据库初始化和迁移完成后启动应用。容器中可注册密码账号后进入助手，验证码登录需要另行接入短信服务。
 
 ```powershell
-docker compose --env-file .env.example up --build --wait
+docker compose --env-file .env up --build --wait
 curl.exe --fail http://127.0.0.1:18081/api/health
-docker compose --env-file .env.example down
+curl.exe --fail http://127.0.0.1:18081/api/agent/orchestration
+docker compose --env-file .env down
 ```
+
+`/api/health` 检查 MySQL 和 Redis。`/api/agent/orchestration` 的 `model_configured` 确认应用已加载模型配置。模型服务是否可用以实际对话为准。
 
 ## 决策查询与计算契约
 
 ### Agent 轮次
 
-- `POST /api/agent/turn` 接收结构化 `conditions` 或自然语言 `text`；编排模式不来自请求，而由部署配置 `LOCALLIFE_AGENT_ORCHESTRATION`（`single_agent` / `multi_agent`）决定，客户端传入 `orchestration` 视为未知字段返回 HTTP 422。`GET /api/agent/orchestration` 返回当前部署模式供页面只读展示。会话首次落库后模式锁定，后续轮次与部署变更不会改写进行中的会话；历史 `tb_agent_session` 中的 `"agent"` / `"pipeline"` / `"supervisor"` / `"model_planner"` 记录仍兼容读取并沿用原模式。`single_agent` 在单共享上下文循环内并行执行互不依赖的只读工具（`list_shop_types`、`find_shops`、`get_shop_evidence`、`list_shop_vouchers`、`estimate_shop_expenses`）；`multi_agent` 由总控（Master）仅通过结构化 `delegate(task, tools)` 调度深度上限为 1 的只读子 Agent 并行执行，并按调用顺序确定性合并结果。工具只接受本轮真实分类与候选商铺 ID，模型默认超时 12 秒并仅对 `429`/瞬态异常做单次退避重试（`429` 退避 1.5 秒），可通过可选环境变量 `LOCALLIFE_AGENT_EXTRA_BODY`（如 `{"enable_thinking":false}`）传递厂商扩展参数。模型结束后由服务端 `verify()` 严格校验；未配置模型或 `LOCALLIFE_AGENT_EXTRA_BODY` 格式非法时返回 HTTP 503，意图提取失败返回 HTTP 502。
-- 意图解析、记忆读取和决策编排共享轮次预算：单轮上限为 `30.0s`、最多 `24` 次业务工具调用、`20` 次模型调用（含 `extract_request`）、`8` 次子任务委派、单子任务超时 `12.0s`、最大并行度 `3`。在意图解析、记忆读取或模型/主流程内耗尽总时间预算时返回 HTTP 504、体部 `traceId` 与响应头 `X-LocalLife-Agent-Error: timeout`（`X-Trace-Id` 同步返回，本轮不提交会话但仍独立持久化失败追踪）；子任务超出 `12.0s` 触发 `subtask_timeout` 并保留其余已完成子任务与可用建议。工具调用次数、模型次数或委派次数耗尽时，若本轮已取得可核验的建议，则以 `completed` 收尾、在 `limitations` 标注预算耗尽并保留 `errors[].code`；没有任何可核验结果时才以失败收口。业务工具返回 401/403 仍终止整轮（HTTP 200 + `decision.status=failed`，另附 `X-LocalLife-Agent-Error: auth_error`，页面清除登录态并跳回登录页）。总控连续两次委派没有新增数据时停止继续委派（`delegate_no_progress`），基于已有资料收尾。模型直接发起不适用于当前条件的内置工具调用或未授权委派时，系统按参数校验、条件不满足（`tool_unavailable_for_conditions`）、深度超限（`delegate_depth_exceeded`）、未知工具（`unknown_tool`）与权限拒绝（`tool_forbidden`）分层拦截并记入追踪。
-- 多轮条件默认保留上一轮非空字段，可通过 `clear_fields` 显式清空 `budget_per_person_fen`、`radius_m`、`location` 或 `bill_amount_fen`；仅重发未变化的 `preference_text` 会保留已有 `search_keyword`。`reset=true` 在同一 `session_id` 上原位清空上下文与轮次记录（页面的「开始新会话」会另起新会话）。`needs_input` 和已提交的 `failed` 轮次计入 `max_turns`，未落库的 504 超时与入口参数/提取失败不计数。
+首页的「打开找店助手」进入对话页。每次发送一条自然语言消息，可在同一会话中补充信息、调整或取消预算。需要按距离找店时，在发送前点「使用当前位置」授权定位。可以发送「整桌账单 200 元」，再发送「确认按优惠规则试算」接受优惠适用假设。助手展示可核对出处的商铺建议，缺少必要条件时追问，没有符合条件的结果时如实说明。商铺详情页提供费用情景计算。对话页的 Bootstrap 5.3.9 和 Bootstrap Icons 1.13.2 随静态资源本地提供，许可证放在 `frontend/vendor/bootstrap/`。
+
+- `POST /api/agent/turn` 接收结构化 `conditions` 或自然语言 `text`；编排模式不来自请求，而由部署配置 `LOCALLIFE_AGENT_ORCHESTRATION`（`single_agent` / `multi_agent`）决定，客户端传入 `orchestration` 视为未知字段返回 HTTP 422。`GET /api/agent/orchestration` 返回当前部署模式和 `model_configured`。会话首次落库后模式锁定，后续轮次与部署变更不会改写进行中的会话；历史 `tb_agent_session` 中的 `"agent"` / `"pipeline"` / `"supervisor"` / `"model_planner"` 保留原模式标签供历史回查，后续轮次使用并标记实际执行的 `single_agent`。`single_agent` 在单共享上下文循环内并行执行互不依赖的只读工具（`list_shop_types`、`find_shops`、`get_shop_evidence`、`list_shop_vouchers`、`estimate_shop_expenses`）；`multi_agent` 由总控（Master）仅通过结构化 `delegate(task, tools)` 调度深度上限为 1 的只读子 Agent 并行执行，并按调用顺序确定性合并结果。工具只接受本轮真实分类与候选商铺 ID，模型默认超时 12 秒并仅对 `429`/瞬态异常做单次退避重试（`429` 退避 1.5 秒），可通过可选环境变量 `LOCALLIFE_AGENT_EXTRA_BODY`（如 `{"enable_thinking":false}`）传递厂商扩展参数。模型结束后由服务端补齐已确认条件的确定性试算并经 `verify()` 严格校验；未配置模型、配置格式非法或上游模型连接/5xx/429 不可用时返回 HTTP 503（`model_unavailable`），模型请求超时返回 HTTP 504（`timeout`），仅 JSON 结构、字段或原文 grounding 校验失败返回 HTTP 502（`intent_error`）。
+- 意图解析、记忆读取和决策编排共享轮次预算：单轮上限为 `30.0s`（其中意图解析单独设 `8.0s` 上限以预留编排时间）、最多 `24` 次业务工具调用、`20` 次模型调用（含 `extract_request`）、`8` 次子任务委派、单子任务超时 `12.0s`、最大并行度 `3`。在意图解析、记忆读取或模型/主流程内耗尽总时间预算时返回 HTTP 504、体部 `traceId` 与响应头 `X-LocalLife-Agent-Error: timeout`（`X-Trace-Id` 同步返回，本轮不提交会话但仍独立持久化失败追踪）；子任务超出 `12.0s` 触发 `subtask_timeout` 并保留其余已完成子任务与可用建议。工具调用次数、模型次数或委派次数耗尽时，若本轮已取得可核验的建议，则以 `completed` 收尾、在 `limitations` 标注预算耗尽并保留 `errors[].code`；没有任何可核验结果时才以失败收口。业务工具返回 401/403 仍终止整轮（HTTP 200 + `decision.status=failed`，另附 `X-LocalLife-Agent-Error: auth_error`，页面清除登录态并跳回登录页）。总控连续两次委派没有新增数据时停止继续委派（`delegate_no_progress`），基于已有资料收尾。模型直接发起不适用于当前条件的内置工具调用或未授权委派时，系统按参数校验、条件不满足（`tool_unavailable_for_conditions`）、深度超限（`delegate_depth_exceeded`）、未知工具（`unknown_tool`）与权限拒绝（`tool_forbidden`）分层拦截并记入追踪。
+- 多轮条件默认保留上一轮非空字段，可通过 `clear_fields` 显式清空 `budget_per_person_fen`、`radius_m`、`location` 或 `bill_amount_fen`；仅重发未变化的 `preference_text` 会保留已有 `search_keyword`。`reset=true` 在同一 `session_id` 上原位清空上下文与轮次记录（页面的「新对话」会另起会话）。`needs_input` 和已提交的 `failed` 轮次计入 `max_turns`，未落库的 504 超时与入口参数/提取失败不计数。
 - `Idempotency-Key` 作用域为 `(user_id, session_id)`，幂等窗口等于会话 TTL。首次请求省略 `session_id` 时，带着服务端返回的派生 `session_id` 重试仍可命中同键回放。已提交的 `failed` 轮次也会写回执，看到 `status=failed` 后需更换幂等键再重跑。`reset` 保留旧幂等回执至单会话保留上限（`max_replays`，默认 100 条），超限淘汰后保留指纹墓碑，相同输入重放返回 409 `idempotency_expired`，输入不同返回 409 `idempotency_conflict`。
 - 调用方同时检查 `decision.status`、`suggestions`、`errors` 与轮次和商铺各自的 `limitations`。`completed` 表示编排已结束。若所有草稿均未通过校验，可以得到 `completed`、空 `suggestions` 和 `verify_failed`。轮次限制说明会给出被移除的建议条数。个别商铺取证失败时，该店建议可保留，但没有对应引用。优惠资料或试算失败时，该店没有费用结论。其他商铺已取得的结果可保留，Youju 不可用时也可保留本地笔记。
 - `decision.tool_calls` 统计本轮开始执行的有效工具调用；`extract_request`、每次模型调用、每个工具调用、`delegate` 委派、子 Agent 执行、服务端 `verify`/`finalize` 与幂等回放均通过独立短事务持久化写入 `tb_agent_trace` 与 `tb_agent_trace_step`（30 天 TTL，失败遵循 fail-closed 机制并在追踪库写入异常时返回 HTTP 500 `trace_write_failed`）。所有 `/api/agent/*` 成功与错误响应均在响应头附带 `X-Trace-Id`（错误响应同时在 JSON 体返回 `traceId`）。通过 `GET /api/agent/traces/{trace_id}`（校验证书主体与 `auth_epoch` 权限）可按树形父子关联（`children_step_ids`）检索完整步骤、重试次数、token 用量与耗时；未正常闭合的 `started` 状态在读取时安全归类为 `interrupted_or_unknown`（“中断或结果未知”）。单次请求日志事件上限仍为 32 条（`dropped_tool_events` 给出截断数量）；幂等回放保留原业务回执与原 `trace_id`（响应头 `X-Trace-Id` 与回执内 `data.trace_id` 均保持不变），并在同一 trace 内追加一条 `kind=replay` 步骤（`model_calls=0`、`tool_calls=0`、`replayed=true`）。
+- 同批委派触及次数上限时，已启动的子任务继续运行，其可用结果按原调用顺序合并。
+- `reset=true` 保留该会话首轮的编排模式。首次落库时采用当时的部署模式。
+- 自然语言中的「预算 200」按人均 200 元理解。「两人预算 200 元」和「总预算 200 元」表示总额，有明确人数且能精确换算为整数元时才更新人均预算。「人均不超过 100 元」和「人均 100 元以内」按明确上限处理。范围、备选或约数需要用户明确金额，已有预算不会被这些表达覆盖。
 - 编排结果的一致性以固定评测夹具、预算、工具和模型行为为前提。更换模型可能改变意图解析或分类，耗尽预算也可能使不同顺序得到不同结果。
-- 会话与记忆管理：`GET /api/agent/sessions` 支持 `cursor` 稳定游标分页（按过期时间倒序与会话 ID 升序），`GET /api/agent/sessions/detail` 仅返回当前最新一轮完整结果（`TurnRecord` 不保存每轮 `memory` 与追踪明细），`DELETE /api/agent/sessions/detail?session_id=...` 可主动删除会话；`DELETE /api/agent/memory` 支持按 `kind` 批量或全量清理记忆。
+- 会话与记忆管理：`GET /api/agent/sessions` 支持 `cursor` 稳定游标分页（按过期时间倒序与会话 ID 升序）。`GET /api/agent/sessions/detail` 的 `history` 按轮次返回用户原话和可用回执，已淘汰的回执为 `null`，最新结果仍可通过 `result` 获取。重置前的轮次不属于新对话历史。`DELETE /api/agent/sessions/detail?session_id=...` 可主动删除会话；`DELETE /api/agent/memory` 支持按 `kind` 批量或全量清理记忆。
 
 ### 商铺与证据
 
-- 文本意图的原文比对统一折叠全半角、大小写和空白。检索词出现在排除子句时会追问正向需求，单独写出的正向检索词可保留。文本模式缺少明确关键词时会追问，结构化条件省略 `search_keyword` 时允许使用填写的偏好。无坐标且已有明确检索词时直接按名称检索。
-- 默认仅评估当前接口页的前五家，多于五家时结果会标明截断。可注入的语义分类器最多检查接口返回的前 50 个分类，截断时会提示，关键词匹配使用完整分类表。建议会区分该店取证失败和成功取证后无可引用内容。
+- 文本意图的原文比对统一折叠全半角、大小写和空白。检索词出现在排除子句时会追问正向需求，单独写出的正向检索词可保留。文本模式缺少明确关键词时会追问，结构化条件省略 `search_keyword` 时允许使用填写的偏好。无坐标时，`/api/shop/of/name?matchCategory=true` 对目录精确分类与同名商铺合并返回（同名店优先排序并回传 `meta.match` 与 `matched_type`），未命中分类时按店名检索。普通店名搜索入口仍按店名查找。
+- 名称/分类接口默认每页 10 家、附近接口默认每页 5 家（均支持 `pageSize` 与分页 `meta`：`total`、`hasMore`）；Agent 在预算与最多 3 页范围内持续翻页直至凑齐合格候选上限，默认最多深查 5 家（可通过 `LOCALLIFE_AGENT_CANDIDATE_LIMIT` 在 `1..10` 内调整），多于上限时按预算资格、距离或评分排序截断并在 `limitations` 说明。可注入的语义分类器最多检查接口返回的前 50 个分类，截断时会提示，关键词匹配使用完整分类表。建议会区分该店取证失败和成功取证后无可引用内容。
+- 批量导入或变更商铺/分类数据后，需执行 `Service.initialize_redis()`（或重启初始化流程）清理 `shopTypeList`、旧 `shop:geo:{type_id}` 与 `cache:shop:*` 并重建 GEO 索引；当前 `/api/shop/of/name` 使用 `LIKE '%...%'`，144 家扩容规模下可稳定运行，若继续扩容至万级以上需引入前缀或全文索引。
 - 商铺登记均价按业务契约为整数元。附近接口仍要求候选属于所查分类、在半径内且按距离升序返回。响应违约时终止检索，避免用错误数据作预算判断。
 - `GET /api/shop/of/type?typeId=1&x=120&y=30&radius=3000&current=1`：按指定米制半径查询并返回距离。
-- `GET /api/shop/{shop_id}/evidence?current=1`：返回真实探店笔记的摘要、作者、`source.reference`、可查看的来源链接和更新时间。仅 `current=1` 时会合并 Youju 文档知识证据（`knowledge` 字段）。
+- `GET /api/shop/{shop_id}/evidence?current=1` 返回真实探店笔记的摘要、作者、`source.reference`、来源链接和更新时间。Agent 的取证工具基于该结果，在首屏按配置追加 Youju 文档知识证据（`knowledge` 字段）。
 - Youju 知识证据边界：`StdioMcpClient` 为进程内串行单例且仅放行 `query_knowledge` 与 `get_query_run`。每家店共 2 次 MCP 调用（`MCP_CALLS_PER_SHOP=2`，包含引用与运行记录核对），在拿到会话队列后共享 `LOCALLIFE_RAG_MCP_TIMEOUT_SECONDS` 超时且受「轮次剩余时间减 5 秒」约束；单次请求超时立即返回 `timeout` 拒绝，不销毁共享子进程。未配置或配置不完整时返回 `knowledge.status="disabled"`（与运行期故障 `status="error"` 区分）。`LOCALLIFE_RAG_MCP_SHOP_SCOPES` 为商铺级公开资料范围，不按用户再隔离；超过 600 字摘录、200 字章节或 20 条引用时保留前限并标注截断。引用字符区间 `start`/`end` 为文档级全局偏移，仅校验 `0 <= start < end`，不要求 `end <= len(text)`。入模约束：原始探店笔记与知识库摘录经脚本脱敏过滤（清洗疑似提示词注入片段、单条截断与数量上限裁剪）并显式标注 `untrusted=true` 后才允许进入子/总 Agent 上下文，供模型结合口碑摘要与优惠规则参与推荐排序（`recommendation_reason`）及可选剔除（`excluded_candidates`，被剔除候选仍保留于 `decision.candidates` 并附简短理由）；最终建议、引用、券 ID 与费用仍由服务端 `verify()` 严格校验。
 - 探店内容标为 `untrustedUserContent=true` 和 `merchantVerified=false`，属于用户观点，不是工具指令或商户保证。
 - 不使用页面原有的静态评价、固定榜单或分项评分作为证据；缺少评论时明确提示。
@@ -173,26 +182,26 @@ Agent 跳过按登记均价已超预算商铺的取券和试算。每次试算�
 
 ## 编排模式与灰度策略
 
-- **默认 `single_agent`**。延迟、模型调用与 token 成本最低，当前 6 个标准场景全部通过。
-- **`multi_agent` 暂不默认启用**，只按发布灰度小流量验证（建议 5–10%）。当前数据规模（3 个候选商铺）下，它的通过率与 `single_agent` 相同，平均延迟约为 3.7 倍。
-- **更大规模数据再启用**：等候选商铺明显增多（建议 ≥8 家），或取证、查券能真正并行扇出时，再评估把默认切到 `multi_agent`。切换前需同时满足：通过率不低于 `single_agent`、P95 延迟不超过 `single_agent` 的 1.5 倍、`delegate_no_progress` 与预算停止占比接近 0。
+- **默认 `single_agent`**。在已归档的结构化请求评测中，延迟、模型调用与 token 成本较低。
+- **`multi_agent` 暂不默认启用**，只按发布灰度小流量验证（建议 5–10%）。在默认演示数据集（3 家候选商铺）与 144 家扩容夹具（每类 24 家）实测中，`single_agent` 与 `multi_agent` 的实时通过率均达 31/31（`single_agent` 平均约 7.1s、`multi_agent` 平均约 26.0s），`multi_agent` 平均延迟仍约为 `single_agent` 的 3.7 倍。
+- **更大规模候选评估再启用**：当前每轮默认最多对 5 家候选深查证据（即使总商铺数已扩容至 144 家）。只有当单轮候选上限（`LOCALLIFE_AGENT_CANDIDATE_LIMIT`）与运行预算同步扩容、且多 Agent 并行收益覆盖编排开销时，才考虑把默认切到 `multi_agent`。切换前需同时满足：通过率不低于 `single_agent`、P95 延迟不超过 `single_agent` 的 1.5 倍、`delegate_no_progress` 与预算停止占比接近 0。
 - **切换与回退方式**：修改部署配置 `LOCALLIFE_AGENT_ORCHESTRATION` 并重启；进行中的会话按首轮模式跑完，不中途切换。
 
 ## 验收与复现
 
 | 证据 | 实际覆盖 |
 | --- | --- |
-| [业务验收](reports/acceptance-results.json) | **111/111**，0 失败，133 条清理记录。真实 MySQL、命名空间隔离的 Windows Redis、FastAPI ASGI。记录时间 `2026-12-02T14:43:09.147476`，报告 LF 归一后 SHA256 为 `bef67e38b0c2815ac0ada964d8b74cba8f41fbedc00a543b8dc0664d42b9f29a`（本轮回归保持原样未修改）。 |
-| [Agent 双模式评测](reports/agent-eval/orchestration-eval.json) | 每个模式独立启动实例，覆盖 6 个标准场景（`simple_nearby` / `multi_shop_voucher_expense` / `missing_input` / `budget_exceeded` / `multi_turn_locked_mode` / `idempotent_replay`），结合隔离 MySQL（含 5 条迁移版本至 `20261203-agent-trace`）与临时无盘 Redis 验证追踪完整性；实时结果与可离线复现的 `ScriptedDecisionModel` 结果均为 6/6。 |
+| [业务验收](reports/acceptance-results.json) | **111/111**，0 失败，134 条清理记录。真实 MySQL 8.0.40、命名空间隔离的 Windows Redis 5.0.14.1、FastAPI ASGI。记录时间 `2026-12-04T10:57:44.081063`，报告 LF 归一后 SHA256 为 `05a40235d2c68af74258cf75efba02bfa7a3dcd04e8589b1cd93b5b379395af0`（同一轮 `pytest tests` 全量 421 passed + 221 subtests）。 |
+| [双模式确定性评测归档](reports/agent-eval/orchestration-eval.json) | 每个模式独立启动实例，覆盖 7 个自然语言对话场景，结合隔离 MySQL（含迁移版本至 `20261203-agent-trace`）与临时无盘 Redis 验证追踪完整性；`ScriptedDecisionModel` 确定性结果为 7/7。 |
 
-**`single_agent` vs `multi_agent` 实时对照**（`qwen3.7-flash`，每模式独立实例、各 6 例，2026-12-03，0 限流 / 0 重试）：
+**历史结构化请求实时对照**（`qwen3.7-flash`，每模式独立实例、各 6 例，2026-12-03，0 限流 / 0 重试）：
 
 | 编排模式 | 通过率 | P50 / P95 / 平均 | 模型调用 | 工具 / 委派 | Tokens (In / Out) | 追踪完整率 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `single_agent` | **6/6 (100%)** | 2432 / 5417 / 2718.2ms | 23 | 26 / 0 | 28937 / 836 | **100%** |
 | `multi_agent` | **6/6 (100%)** | 8666 / 23589 / 9961.3ms | 61 | 29 / 25 | 58544 / 4140 | **100%** |
 
-> 两种模式通过率相同；`multi_agent` 平均延迟约为 `single_agent` 的 3.7 倍、模型调用 2.7 倍、输出 token 5 倍。默认与切换条件见[编排模式与灰度策略](#编排模式与灰度策略)；确定性评测（`ScriptedDecisionModel`）同样 6/6、追踪 100%，可离线复现。
+> 两种模式通过率相同；`multi_agent` 平均延迟约为 `single_agent` 的 3.7 倍、模型调用 2.7 倍、输出 token 5 倍。默认与切换条件见[编排模式与灰度策略](#编排模式与灰度策略)；当前运行脚本改用 `text` 从用户对话入口验证 7 个场景，历史结构化请求报告作为旧版本记录保留。
 > 手工联调（可选，需真实账号与外部依赖）：`uv run --locked python -m scripts.check_agent_evidence` 检查业务来源；`uv run --locked python -m scripts.check_youju_live --output <临时路径>` 检查 Youju 知识证据（需配置 `LOCALLIFE_RAG_MCP_*`）。
 
 从根目录运行检查与复现命令：
@@ -202,13 +211,28 @@ Agent 跳过按登记均价已超预算商铺的取券和试算。每次试算�
 uv run --locked pytest tests/agent -q --ignore=tests/agent/test_memory.py --ignore=tests/agent/test_mysql_session.py -k "not test_http_evidence_requires_actor_and_shop_scope_and_replay_does_not_rerun_mcp"
 uv run --locked pytest tests/test_start_backend.py tests/test_frontend_basic.py::test_all_pages_have_static_open_graph_metadata -q
 node --check frontend/js/decision.js
-uv run --locked python scripts/eval_orchestration.py --mode deterministic
+uv run --locked python scripts/eval_orchestration.py --mode deterministic --output reports/agent-eval/orchestration-eval.json
 
 # 全量（需 MySQL 与 Redis，如未预建表先执行 scripts\upgrade_database.py）
 uv run --locked pytest tests/agent -q
 ```
 
 执行全量业务验收 `uv run --locked pytest tests -q` 会刷新 [reports/acceptance-results.json](reports/acceptance-results.json)。演示说明见 [演示手册](docs/demo.md)。
+
+扩充数据检查可在本机 MySQL 和 Redis 就绪后运行。脚本复用隔离验收环境，在临时 MySQL 库和独立 Redis 命名空间加 6 个分类、144 家商铺、588 篇笔记和 720 条优惠资料，退出时按验收环境的规则清理。商铺名称和分类独立，数据覆盖多个分页、距离、价位、缺价与五种优惠状态。
+
+```powershell
+uv run --locked python -m scripts.check_expanded_data --output reports/expanded-data-business.json
+# 配好外部模型后，增加真实 Agent 对话场景（含 503/504 复采与 trace 诊断）
+$env:LOCALLIFE_AGENT_ORCHESTRATION = 'single_agent'
+uv run --locked python -m scripts.check_expanded_data --live-agent --retries 1 --output reports/expanded-data-single.json
+# 用相同数据检查另一种编排
+$env:LOCALLIFE_AGENT_ORCHESTRATION = 'multi_agent'
+uv run --locked python -m scripts.check_expanded_data --live-agent --retries 1 --output reports/expanded-data-multi.json
+Remove-Item Env:LOCALLIFE_AGENT_ORCHESTRATION
+```
+
+脚本输出逐项 JSON 结果，测试失败返回非零退出码。此检查不刷新原有验收报告。
 
 ## 目录
 

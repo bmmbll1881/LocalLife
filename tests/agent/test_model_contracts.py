@@ -8,7 +8,7 @@ from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, StrictInt
 import pytest
 
-from app.agent.intent import IntentError, extract_request
+from app.agent.intent import IntentError, extract_request, read_turn_edits
 from app.agent.llm import (
     ModelNotConfigured,
     ModelOutputError,
@@ -251,9 +251,6 @@ def test_numeric_fragments_reject_ranges_negations_and_wrong_context():
         ("人均100以上吃火锅",
          {"budget_per_person_yuan": 100, "budget_text": "人均100",
           "preference_text": "火锅"}, "预算必须来自用户原文"),
-        ("人均100以下吃火锅",
-         {"budget_per_person_yuan": 100, "budget_text": "人均100",
-          "preference_text": "火锅"}, "预算必须来自用户原文"),
         ("人均100多吃火锅",
          {"budget_per_person_yuan": 100, "budget_text": "人均100",
           "preference_text": "火锅"}, "预算必须来自用户原文"),
@@ -339,6 +336,91 @@ def test_grounding_keeps_declared_field_bounds():
         _extract("51 公里吃火锅", {
             "radius_m": 51000, "radius_text": "51公里", "preference_text": "火锅",
         })
+
+
+@pytest.mark.parametrize(("text", "budget_text", "yuan"), [
+    ("预算200", "预算200", 200),
+    ("两人预算200元", "两人预算200元", 100),
+    ("每个人两百", "每个人两百", 200),
+    ("我们两个人200元", "我们两个人200元", 100),
+    ("两人，总预算200元", "总预算200元", 100),
+    ("两人，一个人200元", "一个人200元", 200),
+    ("两人预算200元/人", "200元/人", 200),
+    ("两人预算200元/位", "200元/位", 200),
+    ("把人均预算改成50元。", "人均预算改成50元", 50),
+    ("把人均预算改成50元。", "改成50元", 50),
+    ("把人均预算调整到50元。", "50元", 50),
+])
+def test_grounding_accepts_colloquial_budget(text, budget_text, yuan):
+    payload = {"budget_per_person_yuan": yuan, "budget_text": budget_text}
+    if "，" in text:
+        payload.update(people=2, people_text="两人")
+    assert _extract(text, payload).budget_per_person_fen == yuan * 100
+
+
+@pytest.mark.parametrize(("text", "budget_text", "yuan"), [
+    ("两人预算200元", "预算200元", 200),
+    ("两人预算200元", "两人预算200元", 200),
+    ("三人预算200元", "三人预算200元", 67),
+    ("总预算200元", "总预算200元", 200),
+    ("两人预算200元左右", "两人预算200元", 100),
+    ("两人预算200元/人", "两人预算200元", 100),
+    ("两人预算200元/人", "两人预算200", 100),
+    ("两人预算200元/位", "两人预算200元", 100),
+    ("两人预算200元每位", "两人预算200元", 100),
+    ("预算200块钱左右", "预算200块", 200),
+    ("人均预算200块钱左右", "人均预算200", 200),
+    ("不要把人均预算改成50元", "50元", 50),
+    ("请不要再把人均预算改成50元", "50元", 50),
+    ("我不想把人均预算改成50元", "人均预算改成50元", 50),
+    ("人均预算改成50元或80元", "50元", 50),
+    ("人均预算改成50元或者人均80元", "人均预算改成50元", 50),
+    ("人均预算改成50元左右", "50元", 50),
+    ("人均预算改成500元", "50", 50),
+])
+def test_grounding_rejects_misquoted_or_inexact_total_budget(text, budget_text, yuan):
+    with pytest.raises(IntentError, match="预算必须来自用户原文"):
+        _extract(text, {"budget_per_person_yuan": yuan, "budget_text": budget_text})
+
+
+@pytest.mark.parametrize("text", [
+    "人均不超过 100 元", "找火锅，人均 100 元以内", "人均100以下吃火锅",
+    "把人均预算改成 100 元", "两人找火锅，人均预算100元",
+])
+def test_recovers_explicit_budget_when_model_omits_it(text):
+    assert _extract(text, {}).budget_per_person_fen == 10000
+
+
+@pytest.mark.parametrize("text", [
+    "人均100元到200元", "人均预算100元左右", "不要把人均预算改成100元以内",
+    "人均不超过100元或200元", "人均不超过100元，或者200元", "人均100元以内或人均200元",
+])
+def test_ambiguous_or_negated_budget_does_not_default_to_a_guess(text):
+    assert _extract(text, {}).budget_per_person_fen is None
+
+
+def test_deterministic_budget_does_not_accept_model_mismatch():
+    with pytest.raises(IntentError, match="预算必须来自用户原文"):
+        _extract("人均不超过100元", {"budget_per_person_yuan": 50, "budget_text": "50元"})
+
+
+def test_turn_edits_require_full_affirmative_clauses_and_preserve_decimal():
+    edits = read_turn_edits("两人吃火锅，不限预算，整桌账单200.05元，确认按优惠规则试算。")
+    assert edits.text == "两人吃火锅"
+    assert edits.clear_fields == {"budget_per_person_fen"}
+    assert edits.bill_amount_fen == 20005
+    assert edits.conditions_confirmed is True
+    rejected = read_turn_edits("不要取消账单，不确认按优惠规则试算，整桌账单200元左右。")
+    assert not rejected.clear_fields
+    assert rejected.bill_amount_fen is None
+    assert rejected.conditions_confirmed is False
+
+    unevaluated = read_turn_edits("两个人想找美食，人均预算100元。整桌账单120元，确认按优惠规则试算。")
+    assert unevaluated.text == "两个人想找美食，人均预算100元。"
+    assert unevaluated.bill_amount_fen == 12000 and unevaluated.conditions_confirmed is True
+    assert read_turn_edits("确认按优惠规则试算？").conditions_confirmed is None
+    with pytest.raises(IntentError, match="明确是否接受"):
+        read_turn_edits("确认按优惠规则试算，不确认按优惠规则试算")
 
 
 @pytest.mark.parametrize("text", ["", "  "])

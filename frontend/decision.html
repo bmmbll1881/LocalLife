@@ -3,159 +3,222 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>按预算找店 · LocalLife</title>
-  <meta property="og:title" content="按预算找店 · LocalLife">
-  <meta property="og:description" content="调整人数和预算，查看商铺建议与探店笔记出处。">
+  <title>找店助手 · LocalLife</title>
+  <meta property="og:title" content="找店助手 · LocalLife">
+  <meta property="og:description" content="和 LocalLife 找店助手对话，查看商铺建议、推荐理由与探店笔记出处。">
   <meta property="og:image" content="/imgs/icons/default-icon.png">
-  <link rel="stylesheet" href="./css/app.css">
+  <link rel="stylesheet" href="./vendor/bootstrap/bootstrap.min.css">
   <link rel="stylesheet" href="./css/decision.css">
 </head>
-<body>
-<div id="decision" class="shell decision" v-cloak>
-  <header class="appbar"><a class="brand-mark" href="/index.html">LocalLife</a></header>
-  <main class="shell-main">
-    <h1>按预算找店</h1>
-    <p v-if="!ready && !error" role="status">正在确认登录状态…</p>
-    <p v-if="error" class="notice notice-danger" role="alert">{{ error }}</p>
-    <p v-if="lastErrorTraceId" class="muted">失败追踪编号：<code>{{ lastErrorTraceId }}</code></p>
-    <button v-if="!ready && error" class="btn btn-secondary" @click="initialize">重试连接</button>
-    <details v-if="ready" class="decision-panel decision-account">
-      <summary>会话与长期记忆</summary>
-      <p v-if="accountError" class="notice notice-danger" role="alert">{{ accountError }}</p>
-      <p role="status">{{ accountBusy ? '正在读取或保存…' : accountNotice }}</p>
-      <h2>跨设备会话</h2>
-      <button type="button" class="btn btn-secondary" :disabled="accountBusy || busy" @click="loadSessions()">查找会话</button>
-      <ul v-if="savedSessions.length" class="decision-sources">
-        <li v-for="session in savedSessions" :key="session.session_id">
-          <button type="button" class="btn btn-secondary" :disabled="accountBusy || busy || !!pending" @click="restoreSession(session.session_id)">恢复 {{ session.preference_text || '会话' }} · {{ session.turn_count }} 轮 · {{ dateTime(session.updated_at) }}</button>
-          <button type="button" class="btn btn-secondary" :disabled="accountBusy || busy || !!pending" @click="removeSession(session.session_id)">删除会话</button>
-        </li>
-      </ul>
-      <button v-if="sessionsCursor !== null" type="button" class="btn btn-secondary" :disabled="accountBusy || busy" @click="loadSessions(true)">更多会话</button>
-      <h2>长期记忆</h2>
-      <p>在本轮勾选长期记忆后，已保存的偏好与相关决策摘要可补全空白条件。当前填写的条件优先。</p>
-      <button type="button" class="btn btn-secondary" :disabled="accountBusy || busy" @click="loadMemories()">查看保存的记忆</button>
-      <button type="button" class="btn btn-secondary" :disabled="accountBusy || busy" @click="clearEpisodes()">清空决策摘要</button>
-      <form class="decision-form" @submit.prevent="saveProfile">
-        <fieldset :disabled="accountBusy || busy">
-          <legend>保存我明确填写的偏好</legend>
-          <label>常用店铺类型 <input v-model.trim="profileForm.category" maxlength="80"></label>
-          <label>偏好预算（元/人） <input v-model="profileForm.budget" inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?"></label>
-          <label>常用半径（米） <input v-model="profileForm.radius" type="number" min="1" max="50000" step="1"></label>
-          <label>饮食偏好或忌口 <input v-model.trim="profileForm.dietary" maxlength="240"></label>
-          <button type="submit" class="btn btn-primary">保存偏好</button>
-        </fieldset>
-      </form>
-      <ul v-if="memories.length" class="decision-sources">
-        <li v-for="item in memories" :key="item.id">
-          <p v-if="item.profile">手动保存的偏好<span v-if="item.profile.category"> · {{ item.profile.category }}</span><span v-if="item.profile.budget_per_person_fen != null"> · {{ yuan(item.profile.budget_per_person_fen) }}/人</span><span v-if="item.profile.radius_m"> · {{ item.profile.radius_m }} 米</span><span v-if="item.profile.dietary_preferences"> · {{ item.profile.dietary_preferences }}</span></p>
-          <p v-else>{{ item.episode.category }} · {{ item.episode.people }} 人<span v-if="item.episode.budget_per_person_fen != null"> · {{ yuan(item.episode.budget_per_person_fen) }}/人</span> · 来源第 {{ item.source.turn_index }} 轮（{{ dateTime(item.source.occurred_at) }}）</p>
-          <small>{{ dateTime(item.expires_at) }} 到期</small>
-          <button type="button" class="btn btn-secondary" :disabled="accountBusy || busy" @click="removeMemory(item)">删除{{ item.profile ? '偏好' : '这条决策摘要' }}</button>
-        </li>
-      </ul>
-      <button v-if="memoriesBefore !== null" type="button" class="btn btn-secondary" :disabled="accountBusy || busy" @click="loadMemories(true)">更多记忆</button>
-    </details>
-    <div v-if="ready" class="decision-layout">
-      <form class="decision-panel decision-form" @submit.prevent="submit">
-        <fieldset :disabled="busy || accountBusy || !!pending || exhausted">
-          <legend>本轮条件</legend>
-          <label>想找的店铺类型 <input v-model.trim="form.preference" maxlength="1000" placeholder="例如 美食"></label>
-          <label>用餐人数 <input v-model="form.people" type="number" min="1" max="1000" step="1"></label>
-          <label>人均预算（元） <input v-model="form.budget" inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?"></label>
-          <label class="decision-check"><input v-model="useMemory" type="checkbox"> 本轮使用长期记忆</label>
-          <details>
-            <summary>位置与消费情景</summary>
-            <label>经度 <input v-model="form.longitude" type="number" min="-180" max="180" step="any"></label>
-            <label>纬度 <input v-model="form.latitude" type="number" min="-85.05112878" max="85.05112878" step="any"></label>
-            <label>搜索半径（米） <input v-model="form.radius" type="number" min="1" max="50000" step="1"></label>
-            <label>预计整桌消费（元） <input v-model="form.bill" inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?"></label>
-            <label class="decision-check"><input v-model="form.confirmed" type="checkbox"> 按符合优惠规则的情景估算</label>
-          </details>
-          <p class="decision-mode-note">编排模式：<strong>{{ orchestrationLabel(orchestration) }}</strong>（由服务端发布决定，会话内不可切换）</p>
-          <p v-if="legacyModeNote" class="muted">{{ legacyModeNote }}</p>
-          <p v-if="result" class="muted">清空预算、位置、半径或消费额后提交即可取消对应条件；如需重新开始，请开始新会话。</p>
-          <button class="btn btn-primary" type="submit">{{ result ? '提交调整' : '查看建议' }}</button>
-        </fieldset>
-        <p v-if="busy" role="status">正在处理本轮条件…</p>
-        <button v-if="pending && !busy" class="btn btn-primary" type="button" @click="send">重试本轮</button>
-        <button v-if="result || pending" class="btn btn-secondary" type="button" :disabled="busy" @click="startNew">开始新会话</button>
-      </form>
-      <section class="decision-panel" aria-labelledby="decision-result" :aria-busy="busy ? 'true' : 'false'">
-        <h2 id="decision-result">{{ result ? '第 ' + result.turn_index + ' 轮建议' : '商铺建议' }}</h2>
-        <p v-if="!result">先填写已知条件，缺少的信息会在下一轮询问。</p>
-        <template v-else>
-          <p class="decision-meta">
-            <span>模式：{{ orchestrationLabel(result.orchestration) }}</span>
-            <span v-if="result.trace_id"> · 追踪编号：<code>{{ result.trace_id }}</code></span>
-          </p>
-          <p v-if="result.conditions.budget_per_person_fen != null">本轮人均预算 {{ yuan(result.conditions.budget_per_person_fen) }}</p>
-          <ul v-if="result.memory && result.memory.length" class="decision-notes">
-            <li v-for="item in result.memory" :key="item.id">
-              {{ item.source.kind === 'user_profile' ? '来源：长期偏好' : '来源：过往第 ' + item.source.turn_index + ' 轮（' + dateTime(item.source.occurred_at) + '）' }}
-              <span v-if="item.dietary_preferences"> · 饮食偏好：{{ item.dietary_preferences }}，商铺适用性待核实</span>
-            </li>
-          </ul>
-          <p v-if="decision.question" class="notice" role="status">{{ decision.question }}</p>
-          <p v-else-if="decision.status === 'failed'">本轮未取得完整结果，可以重新提交条件。</p>
-          <p v-else-if="!decision.suggestions.length && decision.errors.length">本轮未能给出可用建议，请查看下方问题。</p>
-          <p v-else-if="decision.errors.length">本轮有处理异常，请查看下方问题和限制。</p>
-          <p v-else-if="!decision.suggestions.length && allCandidatesOverBudget">找到的候选商铺登记人均价均超过预算，可以调整预算后再试。</p>
-          <p v-else-if="!decision.suggestions.length">本轮没有可推荐的商铺，可以调整条件再试。</p>
-          <article v-for="shop in decision.suggestions" :key="shop.shop_id" class="decision-shop">
-            <h3><a :href="'/shop-detail.html?id=' + shop.shop_id">{{ shop.name }}</a></h3>
-            <p>{{ shop.address }}<span v-if="shop.distance_m != null"> · {{ Math.round(shop.distance_m) }} 米</span></p>
-            <p>{{ shop.budget_match.reason }}</p>
-            <p v-if="shop.budget_match.registered_price_per_person_fen != null">商铺登记人均价 {{ yuan(shop.budget_match.registered_price_per_person_fen) }}</p>
-            <p v-if="shop.recommendation_reason" class="decision-reason">推荐理由：{{ shop.recommendation_reason }}</p>
-            <h4>口碑出处</h4>
-            <ul v-if="citations(shop).length" class="decision-sources">
-              <li v-for="note in citations(shop)" :key="note.source_id">
-                <a :href="'/blog-detail.html?id=' + note.source_id">{{ note.title }}</a>
-                <p>{{ note.excerpt }}</p>
-                <small>用户笔记 · 未经商户核验<span v-if="note.source_updated_at"> · 更新于 {{ note.source_updated_at.slice(0, 10) }}</span></small>
-              </li>
-            </ul>
-            <ul v-if="knowledgeCitations(shop).length" class="decision-sources">
-              <li v-for="citation in knowledgeCitations(shop)" :key="citation.reference">
-                <p>{{ citation.excerpt }}</p>
-                <small>知识库原文 · 未经商户核验 · {{ citation.filename }}<span v-if="citation.section"> · {{ citation.section }}</span><span v-if="citation.page != null"> · 第 {{ citation.page }} 页</span> · 字符 {{ citation.start }}–{{ citation.end }} · {{ citation.reference }}</small>
-              </li>
-            </ul>
-            <p v-if="!shop.citations.length">本轮无可引用的口碑来源。</p>
-            <template v-if="shop.expense">
-              <h4>费用情景</h4>
-              <p>金额依据本轮评估时的资料与假设。</p>
-              <p>输入消费额 {{ yuan(shop.expense.bill_amount) }}</p>
-              <p v-if="shop.expense.estimated_amount != null">情景总额 {{ yuan(shop.expense.estimated_amount) }} · 人均 {{ yuan(shop.expense.per_person_amount) }}</p>
-              <p v-if="shop.expense.message">{{ shop.expense.message }}</p>
-              <ul v-if="shop.expense.assumptions.length"><li v-for="assumption in shop.expense.assumptions" :key="assumption">{{ assumption }}</li></ul>
-            </template>
-            <ul v-if="vouchers(shop).length" class="decision-sources">
-              <li v-for="voucher in vouchers(shop)" :key="voucher.voucher_id">
-                <a :href="'/shop-detail.html?id=' + shop.shop_id">{{ voucher.title }} · 优惠出处</a>
-                <p>{{ voucherStatus(voucher.validity) }}</p>
-                <p v-if="voucher.begin_time || voucher.end_time">有效期 {{ voucher.begin_time || '起始未知' }} 至 {{ voucher.end_time || '截止未知' }}</p>
-                <p v-if="voucher.rules">{{ voucher.rules }}</p>
-              </li>
-            </ul>
-            <ul class="decision-notes"><li v-for="note in shop.limitations" :key="note">{{ note }}</li></ul>
-          </article>
-          <div v-if="decision.excluded_candidates && decision.excluded_candidates.length" class="decision-excluded">
-            <h4>未优先推荐候选</h4>
-            <ul class="decision-notes">
-              <li v-for="item in decision.excluded_candidates" :key="item.shop_id">
-                <a :href="'/shop-detail.html?id=' + item.shop_id">{{ item.name }}</a>：{{ item.reason }}
-              </li>
-            </ul>
-          </div>
-          <ul class="decision-notes"><li v-for="note in limitations" :key="note">{{ note }}</li></ul>
-          <ul v-if="decision.errors.length" class="decision-notes"><li v-for="(failure, index) in decision.errors" :key="index">{{ failure.message }}</li></ul>
-        </template>
-      </section>
+<body class="assistant-page">
+<div id="decision" class="decision" v-cloak>
+  <header class="decision-topbar">
+    <button class="btn btn-outline-secondary decision-square d-lg-none" type="button" data-bs-toggle="offcanvas"
+      data-bs-target="#decision-sidebar" aria-controls="decision-sidebar" aria-label="打开对话导航">
+      <svg class="decision-icon" aria-hidden="true"><use href="./vendor/bootstrap/icons.svg#layout-sidebar"></use></svg>
+    </button>
+    <a class="decision-brand d-lg-none" href="/index.html">LocalLife</a>
+    <a class="decision-browse" href="/shop-list.html">浏览商铺 <svg class="decision-icon" aria-hidden="true"><use href="./vendor/bootstrap/icons.svg#arrow-up-right"></use></svg></a>
+  </header>
+  <aside id="decision-sidebar" class="offcanvas-lg offcanvas-start decision-sidebar" tabindex="-1" aria-labelledby="decision-nav-title">
+    <div class="offcanvas-header">
+      <a id="decision-nav-title" class="decision-brand" href="/index.html">
+        <svg class="decision-icon" aria-hidden="true"><use href="./vendor/bootstrap/icons.svg#compass"></use></svg>
+        LocalLife
+      </a>
+      <button type="button" class="btn-close d-lg-none" data-bs-dismiss="offcanvas" data-bs-target="#decision-sidebar" aria-label="关闭对话导航"></button>
     </div>
+    <div class="offcanvas-body">
+      <button v-if="ready" class="btn btn-outline-secondary decision-new" type="button" :disabled="busy || accountBusy"
+        @click="startNew" data-bs-dismiss="offcanvas" data-bs-target="#decision-sidebar">
+        <svg class="decision-icon" aria-hidden="true"><use href="./vendor/bootstrap/icons.svg#plus-lg"></use></svg>
+        新对话
+      </button>
+      <details v-if="ready" class="decision-panel decision-account">
+        <summary>已保存的对话与记忆</summary>
+        <p v-if="accountError" class="alert alert-danger" role="alert">{{ accountError }}</p>
+        <p role="status">{{ accountBusy ? '正在读取或保存…' : accountNotice }}</p>
+        <h2>历史对话</h2>
+        <button type="button" class="btn btn-outline-secondary" :disabled="accountBusy || busy" @click="loadSessions()">查找已保存的对话</button>
+        <ul v-if="savedSessions.length" class="decision-saved">
+          <li v-for="session in savedSessions" :key="session.session_id">
+            <button type="button" class="btn btn-outline-secondary" :disabled="accountBusy || busy || !!pending" @click="restoreSession(session.session_id)">恢复 {{ session.preference_text || '会话' }} · {{ session.turn_count }} 轮 · {{ dateTime(session.updated_at) }}</button>
+            <button type="button" class="btn btn-outline-secondary" :disabled="accountBusy || busy || !!pending" @click="removeSession(session.session_id)">删除会话</button>
+          </li>
+        </ul>
+        <button v-if="sessionsCursor !== null" type="button" class="btn btn-outline-secondary" :disabled="accountBusy || busy" @click="loadSessions(true)">更多会话</button>
+        <h2>长期记忆</h2>
+        <p>发送消息时可以选择使用长期记忆，补全你没有说明的条件。</p>
+        <button type="button" class="btn btn-outline-secondary" :disabled="accountBusy || busy" @click="loadMemories()">查看保存的记忆</button>
+        <button type="button" class="btn btn-outline-secondary" :disabled="accountBusy || busy" @click="clearEpisodes()">清空决策摘要</button>
+        <form class="decision-form" @submit.prevent="saveProfile">
+          <fieldset :disabled="accountBusy || busy">
+            <legend>保存我明确填写的偏好</legend>
+            <label>常用店铺类型 <input class="form-control" v-model.trim="profileForm.category" maxlength="80"></label>
+            <label>偏好预算（元/人） <input class="form-control" v-model="profileForm.budget" inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?"></label>
+            <label>常用半径（米） <input class="form-control" v-model="profileForm.radius" type="number" min="1" max="50000" step="1"></label>
+            <label>饮食偏好或忌口 <input class="form-control" v-model.trim="profileForm.dietary" maxlength="240"></label>
+            <button type="submit" class="btn btn-primary">保存偏好</button>
+          </fieldset>
+        </form>
+        <ul v-if="memories.length" class="decision-saved">
+          <li v-for="item in memories" :key="item.id">
+            <p v-if="item.profile">手动保存的偏好<span v-if="item.profile.category"> · {{ item.profile.category }}</span><span v-if="item.profile.budget_per_person_fen != null"> · {{ yuan(item.profile.budget_per_person_fen) }}/人</span><span v-if="item.profile.radius_m"> · {{ item.profile.radius_m }} 米</span><span v-if="item.profile.dietary_preferences"> · {{ item.profile.dietary_preferences }}</span></p>
+            <p v-else>{{ item.episode.category }} · {{ item.episode.people }} 人<span v-if="item.episode.budget_per_person_fen != null"> · {{ yuan(item.episode.budget_per_person_fen) }}/人</span> · 来源第 {{ item.source.turn_index }} 轮（{{ dateTime(item.source.occurred_at) }}）</p>
+            <small>{{ dateTime(item.expires_at) }} 到期</small>
+            <button type="button" class="btn btn-outline-secondary" :disabled="accountBusy || busy" @click="removeMemory(item)">删除{{ item.profile ? '偏好' : '这条决策摘要' }}</button>
+          </li>
+        </ul>
+        <button v-if="memoriesBefore !== null" type="button" class="btn btn-outline-secondary" :disabled="accountBusy || busy" @click="loadMemories(true)">更多记忆</button>
+      </details>
+    </div>
+  </aside>
+  <main class="decision-main" :class="{ 'decision-main-empty': !turns.length && !pending }">
+    <p v-if="!ready && !error" role="status">正在确认登录状态…</p>
+    <p v-if="!ready && error" class="alert alert-danger" role="alert">{{ error }}</p>
+    <button v-if="!ready && error" class="btn btn-outline-secondary" type="button" @click="initialize">重试连接</button>
+    <section v-if="ready" class="decision-chat" aria-label="与找店助手对话">
+      <div class="decision-heading" :class="{ 'visually-hidden': turns.length || pending }">
+        <span class="decision-emblem"><svg class="decision-icon" aria-hidden="true"><use href="./vendor/bootstrap/icons.svg#compass"></use></svg></span>
+        <h1>找店助手</h1>
+        <p>说说你想找什么店，人数、预算和口味都可以接着聊。</p>
+      </div>
+      <div v-if="turns.length || pending" class="decision-transcript" role="log" aria-label="对话消息">
+        <div v-for="turn in turns" :key="turn.index" class="decision-turn">
+          <div v-if="turn.text" class="decision-user">
+            <p class="decision-speaker">你</p>
+            <p class="decision-message">{{ turn.text }}</p>
+          </div>
+          <article v-if="turn.reply" ref="replies" class="decision-panel decision-results">
+            <h2 class="decision-speaker">
+              <svg class="decision-icon" aria-hidden="true"><use href="./vendor/bootstrap/icons.svg#compass"></use></svg>
+              找店助手
+            </h2>
+            <p v-if="turn.reply.conditions.budget_per_person_fen != null && !turn.reply.decision.missing?.includes('budget_per_person_fen')" class="decision-budget">本轮人均预算 <strong class="decision-amount">{{ yuan(turn.reply.conditions.budget_per_person_fen) }}</strong></p>
+            <ul v-if="turn.reply.memory && turn.reply.memory.length" class="decision-notes">
+              <li v-for="item in turn.reply.memory" :key="item.id">
+                {{ item.source.kind === 'user_profile' ? '来源：长期偏好' : '来源：过往第 ' + item.source.turn_index + ' 轮（' + dateTime(item.source.occurred_at) + '）' }}
+                <span v-if="item.dietary_preferences"> · 饮食偏好：{{ item.dietary_preferences }}，商铺适用性待核实</span>
+              </li>
+            </ul>
+            <p v-if="turn.reply.decision.question" class="decision-question" role="status">{{ turn.reply.decision.question }}</p>
+            <p v-else-if="turn.reply.decision.status === 'failed'">本轮未取得完整结果，可以重新提交条件。</p>
+            <p v-else-if="!turn.reply.decision.suggestions.length && turn.reply.decision.errors.length">本轮查询遇到问题，未能确认是否有合适的商铺。</p>
+            <p v-else-if="turn.reply.decision.errors.length">本轮有处理异常，请查看下方问题和限制。</p>
+            <p v-else-if="!turn.reply.decision.suggestions.length && allCandidatesOverBudget(turn.reply.decision)">已筛查的商铺中没有找到预算内的选择。</p>
+            <p v-else-if="!turn.reply.decision.suggestions.length">本轮未找到符合条件的商铺。你可以换个类型或调整预算后再问。</p>
+            <p v-else>找到 {{ turn.reply.decision.suggestions.length }} 家商铺可供参考。</p>
+            <article v-for="shop in turn.reply.decision.suggestions" :key="shop.shop_id" class="decision-shop">
+              <h3><a :href="'/shop-detail.html?id=' + shop.shop_id">{{ shop.name }}</a></h3>
+              <p class="decision-location">{{ shop.address }}<span v-if="shop.distance_m != null"> · {{ Math.round(shop.distance_m) }} 米</span></p>
+              <p v-if="shop.budget_match.registered_price_per_person_fen != null">商铺登记人均价 <strong class="decision-amount">{{ yuan(shop.budget_match.registered_price_per_person_fen) }}</strong></p>
+              <p>{{ shop.budget_match.reason }}</p>
+              <p v-if="shop.recommendation_reason" class="decision-reason">推荐理由：{{ shop.recommendation_reason }}</p>
+              <h4 class="decision-evidence-heading">
+                <svg class="decision-icon" aria-hidden="true"><use href="./vendor/bootstrap/icons.svg#journal-text"></use></svg>
+                口碑出处
+              </h4>
+              <ul v-if="citations(turn.reply.decision, shop).length" class="decision-sources">
+                <li v-for="note in citations(turn.reply.decision, shop)" :key="note.source_id">
+                  <a :href="'/blog-detail.html?id=' + note.source_id">{{ note.title }}</a>
+                  <p>{{ note.excerpt }}</p>
+                  <small>用户笔记 · 未经商户核验<span v-if="note.source_updated_at"> · 更新于 {{ note.source_updated_at.slice(0, 10) }}</span></small>
+                </li>
+              </ul>
+              <ul v-if="knowledgeCitations(turn.reply.decision, shop).length" class="decision-sources">
+                <li v-for="citation in knowledgeCitations(turn.reply.decision, shop)" :key="citation.reference">
+                  <p>{{ citation.excerpt }}</p>
+                  <small>知识库原文 · 未经商户核验 · {{ citation.filename }}<span v-if="citation.section"> · {{ citation.section }}</span><span v-if="citation.page != null"> · 第 {{ citation.page }} 页</span> · 字符 {{ citation.start }}–{{ citation.end }} · {{ citation.reference }}</small>
+                </li>
+              </ul>
+              <p v-if="!shop.citations.length">本轮无可引用的口碑来源。</p>
+              <template v-if="shop.expense">
+                <h4>费用情景</h4>
+                <p>金额依据本轮评估时的资料与假设。</p>
+                <p>输入消费额 {{ yuan(shop.expense.bill_amount) }}</p>
+                <p v-if="shop.expense.estimated_amount != null" class="decision-amount">情景总额 {{ yuan(shop.expense.estimated_amount) }} · 人均 {{ yuan(shop.expense.per_person_amount) }}</p>
+                <p v-if="shop.expense.message">{{ shop.expense.message }}</p>
+                <ul v-if="shop.expense.assumptions.length"><li v-for="assumption in shop.expense.assumptions" :key="assumption">{{ assumption }}</li></ul>
+              </template>
+              <ul v-if="vouchers(turn.reply.decision, shop).length" class="decision-sources">
+                <li v-for="voucher in vouchers(turn.reply.decision, shop)" :key="voucher.voucher_id">
+                  <a :href="'/shop-detail.html?id=' + shop.shop_id">{{ voucher.title }} · 优惠出处</a>
+                  <p>{{ voucherStatus(voucher.validity) }}</p>
+                  <p v-if="voucher.begin_time || voucher.end_time">有效期 {{ voucher.begin_time || '起始未知' }} 至 {{ voucher.end_time || '截止未知' }}</p>
+                  <p v-if="voucher.rules">{{ voucher.rules }}</p>
+                </li>
+              </ul>
+              <ul class="decision-notes"><li v-for="note in shop.limitations" :key="note">{{ note }}</li></ul>
+            </article>
+            <div v-if="turn.reply.decision.excluded_candidates && turn.reply.decision.excluded_candidates.length" class="decision-excluded">
+              <h4>未优先推荐候选</h4>
+              <ul class="decision-notes">
+                <li v-for="item in turn.reply.decision.excluded_candidates" :key="item.shop_id">
+                  <a :href="'/shop-detail.html?id=' + item.shop_id">{{ item.name }}</a>：{{ item.reason }}
+                </li>
+              </ul>
+            </div>
+            <ul class="decision-notes"><li v-for="note in turn.reply.decision.limitations" :key="note">{{ note }}</li></ul>
+            <ul v-if="turn.reply.decision.errors.length" class="decision-notes"><li v-for="(failure, index) in turn.reply.decision.errors" :key="index">{{ failure.message }}</li></ul>
+            <details class="decision-trace">
+              <summary>会话追踪</summary>
+              <p>第 {{ turn.reply.turn_index }} 轮 · {{ orchestrationLabel(turn.reply.orchestration) }}</p>
+              <p v-if="turn.reply.trace_id">追踪编号：<code>{{ turn.reply.trace_id }}</code></p>
+            </details>
+          </article>
+          <p v-else class="decision-status">第 {{ turn.index }} 轮的历史回复已不可用。</p>
+        </div>
+        <div v-if="pending && pending.body.text" class="decision-user">
+          <p class="decision-speaker">你</p>
+          <p class="decision-message">{{ pending.body.text }}</p>
+        </div>
+        <p v-if="busy" class="decision-status" role="status">正在查找商铺…</p>
+      </div>
+      <form class="decision-panel decision-composer" @submit.prevent="submit" :aria-busy="busy ? 'true' : 'false'">
+        <p v-if="error" class="alert alert-danger" role="alert">{{ error }}</p>
+        <p v-if="lastErrorTraceId" class="muted">失败追踪编号：<code>{{ lastErrorTraceId }}</code></p>
+        <textarea ref="composer" class="form-control" aria-label="给找店助手发消息" v-model="message" rows="2" maxlength="2000" required @keydown.enter="sendOnEnter"
+          placeholder="例如：两个人想吃火锅，人均预算 100 元"
+          :disabled="busy || accountBusy || !!pending || exhausted"></textarea>
+        <div class="decision-actions">
+          <button v-if="!pending && !exhausted" class="btn btn-outline-secondary decision-location-action" type="button"
+            :disabled="busy || accountBusy || locating" aria-describedby="decision-location-status" @click="useCurrentLocation">
+            <svg class="decision-icon" aria-hidden="true"><use href="./vendor/bootstrap/icons.svg#compass"></use></svg>
+            {{ stagedLocation || hasSessionLocation ? '更新位置' : '使用当前位置' }}
+          </button>
+          <button v-if="!pending && !exhausted && (locating || stagedLocation || (hasSessionLocation && !clearLocationOnSend))"
+            class="btn btn-outline-secondary decision-location-action" type="button" :disabled="busy || accountBusy" @click="dropLocation">
+            不用位置
+          </button>
+          <label class="decision-check" v-if="!pending && !exhausted">
+            <input class="form-check-input" type="checkbox" v-model="useMemory" :disabled="busy || accountBusy"> 使用长期记忆
+          </label>
+          <button v-if="pending" class="btn btn-primary" type="button"
+            :disabled="busy || accountBusy" @click="send">{{ busy ? '查找中' : '重试本轮' }}</button>
+          <button v-else class="btn btn-primary decision-send" type="submit"
+            :disabled="busy || accountBusy || exhausted || locating || !message.trim()">
+            发送 <svg class="decision-icon" aria-hidden="true"><use href="./vendor/bootstrap/icons.svg#arrow-up"></use></svg>
+          </button>
+        </div>
+        <div v-if="!pending && !exhausted" class="decision-input-help">
+          <p id="decision-location-status" role="status">{{ locationStatus }}</p>
+          <details>
+            <summary>调整条件或试算</summary>
+            <p>可以说「不限预算」「取消半径」或「整桌账单 200 元」。确认场景时说「确认按优惠规则试算」。</p>
+          </details>
+        </div>
+      </form>
+      <div v-if="!turns.length && !pending" class="decision-prompts" aria-label="试试这样问">
+        <button v-for="prompt in prompts" :key="prompt.icon" class="btn btn-outline-secondary decision-prompt"
+          type="button" :disabled="accountBusy" @click="choosePrompt(prompt.text)">
+          <svg class="decision-icon" aria-hidden="true"><use :href="'./vendor/bootstrap/icons.svg#' + prompt.icon"></use></svg>
+          {{ prompt.label }}
+        </button>
+      </div>
+    </section>
   </main>
 </div>
+<script src="./vendor/bootstrap/bootstrap.min.js"></script>
 <script src="./js/vue.js"></script>
 <script src="./js/decision.js"></script>
 </body>

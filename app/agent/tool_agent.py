@@ -13,7 +13,7 @@ from pydantic import Field, ValidationError
 
 from app.agent import nodes
 from app.agent.binding import bind_node
-from app.agent.llm import invoke_model_with_retry
+from app.agent.llm import invoke_model_with_retry, is_timeout_error
 from app.agent.run_context import AgentContext, RunBudget, RunLimitExceeded, ToolAuthorizationError
 from app.agent.schemas import AgentModel, DecisionRequest
 from app.agent.state import DecisionState, initial_state
@@ -54,7 +54,7 @@ class NearbySearchInput(AgentModel):
 
 
 class ShopsInput(AgentModel):
-    shop_ids: list[PositiveID] = Field(min_length=1, max_length=nodes.CANDIDATE_LIMIT)
+    shop_ids: list[PositiveID] = Field(min_length=1, max_length=10)
 
 
 class SearchLoopState(DecisionState, total=False):
@@ -129,7 +129,7 @@ def _model_tools(
     search_tool = "search_nearby_shops" if request.longitude is not None else "search_shops"
     if enabled("find_shops", search_tool):
         schema = NearbySearchInput if request.longitude is not None else AgentModel
-        tools.append(_tool_schema("find_shops", "按本轮地点、半径或商铺名称检索。", schema))
+        tools.append(_tool_schema("find_shops", "按本轮地点、半径或商铺分类及名称检索。", schema))
     if enabled("get_shop_evidence", "get_shop_evidence"):
         tools.append(_tool_schema("get_shop_evidence", "读取选定候选的脱敏口碑摘要（untrusted）。", ShopsInput))
     if enabled("list_shop_vouchers", "list_vouchers"):
@@ -242,6 +242,27 @@ async def call_agent_model(
                 pass
         raise
     except Exception as error:
+        if is_timeout_error(error):
+            is_turn_expired = False
+            try:
+                context.check_time()
+            except RunLimitExceeded:
+                is_turn_expired = True
+            if step_id is not None and context.trace is not None:
+                await context.trace.finish_step(
+                    step_id,
+                    status="timed_out",
+                    attempt=stats.get("attempts", 1),
+                    retries=stats.get("retries", 0),
+                    error_code="timeout" if is_turn_expired else "subtask_timeout",
+                    error_message="模型调用超时。",
+                    duration_ms=stats.get("duration_ms"),
+                )
+            if is_turn_expired:
+                raise RunLimitExceeded("timeout", "决策运行时间已达上限。") from error
+            if remaining is not None:
+                raise TimeoutError("模型调用超时。") from error
+            raise RunLimitExceeded("timeout", "模型调用超时。") from error
         if step_id is not None and context.trace is not None:
             await context.trace.finish_step(
                 step_id,
@@ -536,6 +557,9 @@ async def run_worker_loop(
             except ValidationError:
                 prepared.append((call, None, {"error": "invalid_input"}))
                 continue
+            if len(ids) > ctx.budget.candidate_limit:
+                prepared.append((call, None, {"error": "too_many_shop_ids", "max": ctx.budget.candidate_limit}))
+                continue
             if not set(ids) <= candidates.keys():
                 prepared.append((call, None, {"error": "shop_ids_must_come_from_current_search"}))
                 continue
@@ -633,6 +657,67 @@ async def run_worker_loop(
     return await graph.compile().ainvoke(initial_internal, config={"recursion_limit": recursion_limit})
 
 
+async def _ensure_confirmed_expenses(work: dict, context: AgentContext) -> None:
+    """当已提供账单且确认适用假设时，服务端补齐模型未调用的确定性试算。"""
+    bill_amount = work.get("bill_amount_fen")
+    if (
+        bill_amount is None
+        or work.get("conditions_confirmed") is not True
+        or "estimate_expense" not in context.allowed_tools
+    ):
+        return
+    eligible = nodes._eligible_candidates(work)
+    existing_ids = {item["shop_id"] for item in work.get("expenses", [])}
+    stale_ids = {
+        int(err["scope"].rsplit(":", 1)[-1])
+        for err in work.get("errors", [])
+        if err.get("code") == "voucher_snapshot_changed"
+        and isinstance(err.get("scope"), str)
+        and err["scope"].rsplit(":", 1)[-1].isdigit()
+    }
+    missing_pages = [
+        page
+        for page in work.get("vouchers", [])
+        if page["shop_id"] in eligible
+        and page["shop_id"] not in existing_ids
+        and page["shop_id"] not in stale_ids
+        and nodes._best_voucher(page, bill_amount) is not None
+    ]
+    if not missing_pages:
+        return
+    if context.tool_calls < context.budget.max_tool_calls:
+        try:
+            context.check_time()
+        except RunLimitExceeded:
+            pass
+        else:
+            if hasattr(context, "seed_voucher_pages"):
+                context.seed_voucher_pages(missing_pages)
+            subset = work | {"vouchers": missing_pages}
+            estimate_update = await nodes.estimate_expenses(subset, context)
+            if estimate_update.get("expenses"):
+                merged_expenses = {item["shop_id"]: item for item in work.get("expenses", [])}
+                for item in estimate_update["expenses"]:
+                    merged_expenses[item["shop_id"]] = item
+                work["expenses"] = list(merged_expenses.values())
+            if estimate_update.get("vouchers"):
+                merged_vouchers = {item["shop_id"]: item for item in work.get("vouchers", [])}
+                for item in estimate_update["vouchers"]:
+                    merged_vouchers[item["shop_id"]] = item
+                work["vouchers"] = list(merged_vouchers.values())
+            if estimate_update.get("errors"):
+                work["errors"] = [*work.get("errors", []), *estimate_update["errors"]]
+            if estimate_update.get("limitations"):
+                work["limitations"] = [*work.get("limitations", []), *estimate_update["limitations"]]
+
+    final_ids = {item["shop_id"] for item in work.get("expenses", [])}
+    if any(page["shop_id"] not in final_ids for page in missing_pages):
+        work["limitations"] = [
+            *work.get("limitations", []),
+            "本轮已确认优惠适用假设，但部分商铺费用试算未完成，暂不提供对应费用结论。",
+        ]
+
+
 async def validate_and_finalize_decision(
     state: dict,
     context: AgentContext,
@@ -656,6 +741,7 @@ async def validate_and_finalize_decision(
         )
     work = dict(state)
     try:
+        await _ensure_confirmed_expenses(work, context)
         judgment_update = nodes.apply_model_judgment(work, final_content)
         apply_state_update(work, judgment_update)
         verify_update = await nodes.verify(work, context)

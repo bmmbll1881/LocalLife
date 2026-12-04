@@ -54,6 +54,11 @@ services:
     environment:
       <<: *app-environment
       INITIALIZE_REDIS: "true"
+      LOCALLIFE_AGENT_MODEL: ${LOCALLIFE_AGENT_MODEL:-}
+      LOCALLIFE_AGENT_API_KEY: ${LOCALLIFE_AGENT_API_KEY:-}
+      LOCALLIFE_AGENT_BASE_URL: ${LOCALLIFE_AGENT_BASE_URL:-}
+      LOCALLIFE_AGENT_ORCHESTRATION: ${LOCALLIFE_AGENT_ORCHESTRATION:-single_agent}
+      LOCALLIFE_AGENT_EXTRA_BODY: ${LOCALLIFE_AGENT_EXTRA_BODY:-}
     depends_on:
       migrate:
         condition: service_completed_successfully

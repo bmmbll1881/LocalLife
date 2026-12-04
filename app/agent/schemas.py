@@ -180,3 +180,4 @@ class ShopCandidate(AgentModel):
     )
 
     registered_price_per_person_yuan: int | None = Field(default=None, strict=True, ge=0)
+    score: int | None = Field(default=None, strict=True, ge=0, exclude=True)

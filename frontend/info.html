@@ -57,30 +57,31 @@
               </div>
             </div>
             <p class="profile-intro">
-              {{info.introduce || '还没有简介，可以记录你感兴趣的店铺与体验。'}}
+              {{info.introduce || '还没有填写简介。'}}
+            </p>
+            <p class="muted profile-sign" v-if="signCount!==null">
+              连续签到 <span class="num">{{signCount}}</span> 天
             </p>
             <div class="profile-actions">
               <a class="btn btn-secondary" href="/info-edit.html"
                 >编辑资料与密码</a
               ><a class="btn btn-primary" href="/blog-edit.html">写探店笔记</a>
             </div>
-            <div class="actions">
+            <div class="actions profile-tools">
               <button
                 class="btn btn-quiet"
                 type="button"
                 @click="sign"
                 :disabled="signing"
               >
-                {{signed?'今日已签到':'签到'}}</button
-              ><span v-if="signCount!==null" class="muted"
-                >连续签到 {{signCount}} 天</span
+                {{signing ? '签到中' : signed ? '今日已签到' : '签到'}}</button
               ><button
                 class="btn btn-quiet"
                 type="button"
                 @click="logout"
                 :disabled="loggingOut"
               >
-                退出登录
+                {{loggingOut ? '退出中' : '退出登录'}}
               </button>
             </div>
           </section>
@@ -88,14 +89,14 @@
             <button
               class="tab"
               type="button"
-              :aria-pressed="tab==='mine'"
+              :aria-pressed="tab==='mine' ? 'true' : 'false'"
               @click="switchTab('mine')"
             >
               我的笔记</button
             ><button
               class="tab"
               type="button"
-              :aria-pressed="tab==='feed'"
+              :aria-pressed="tab==='feed' ? 'true' : 'false'"
               @click="switchTab('feed')"
             >
               关注动态
@@ -103,9 +104,12 @@
           </div>
           <section class="page-body">
             <p v-if="listLoading" role="status" class="muted">正在加载笔记…</p>
-            <p v-if="!listLoading&&!error&&!posts.length" class="empty">
-              {{tab==='mine'?'还没有发布笔记。':'暂时没有关注动态。'}}
-            </p>
+            <div v-if="!listLoading&&!error&&!posts.length" class="empty">
+              <p class="empty-title">{{tab==='mine'?'还没有发布笔记':'还没有关注动态'}}</p>
+              <p class="muted">{{tab==='mine'?'记录一次到店体验，让下一位到店的人有据可查。':'关注常看的作者后，新笔记会出现在这里。'}}</p>
+              <a v-if="tab==='mine'" class="btn btn-primary profile-empty-action" href="/blog-edit.html">写第一篇笔记</a>
+              <a v-else class="btn btn-secondary profile-empty-action" href="/index.html">去发现笔记</a>
+            </div>
             <ul class="plain-list">
               <li class="entry" v-for="b in posts" :key="b.id">
                 <a class="entry-media" :href="'/blog-detail.html?id='+b.id"
@@ -119,7 +123,7 @@
                   <a class="entry-title" :href="'/blog-detail.html?id='+b.id"
                     >{{b.title}}</a
                   >
-                  <p class="entry-meta">{{b.liked || 0}} 赞</p>
+                  <p class="entry-meta"><span class="num">{{b.liked || 0}}</span> 赞</p>
                 </div>
               </li>
             </ul>

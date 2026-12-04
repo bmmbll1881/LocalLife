@@ -565,7 +565,14 @@ async def run_multi_agent(
                     continue
 
                 assert parsed is not None
-                delegate_num = ctx.consume_delegate()
+                try:
+                    delegate_num = ctx.consume_delegate()
+                except RunLimitExceeded as error:
+                    if error.code != "delegate_budget_exceeded":
+                        raise
+                    work["errors"].append({"code": error.code, "scope": "delegate", "message": error.message})
+                    work["stopped_code"] = error.code
+                    break
                 work["delegate_seq"] = delegate_num
                 task = asyncio.create_task(
                     _run_delegate_task(
@@ -586,14 +593,7 @@ async def run_multi_agent(
         except RunLimitExceeded as error:
             if error.code not in BUDGET_STOP_CODES:
                 raise
-            for task in active_tasks:
-                task.cancel()
-            if active_tasks:
-                await asyncio.gather(*active_tasks, return_exceptions=True)
-            work["errors"] = [
-                *work.get("errors", ()),
-                {"code": error.code, "scope": "delegate", "message": error.message},
-            ]
+            work["errors"].append({"code": error.code, "scope": "delegate", "message": error.message})
             work["stopped_code"] = error.code
             return work
         finally:

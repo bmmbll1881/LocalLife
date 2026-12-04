@@ -15,7 +15,7 @@
 </head>
 <body>
 <div id="app">
-  <div class="shell">
+  <div class="shell home-shell">
     <header class="appbar appbar-home">
       <div class="brand">
         <span class="brand-mark">LocalLife</span>
@@ -32,48 +32,52 @@
 
     <main class="shell-main">
       <p v-if="error" class="notice notice-danger" role="alert">{{error}}</p>
-      <h1 class="visually-hidden">LocalLife 城市生活指南</h1>
-
-      <section class="hero">
-        <p class="hero-fact">{{ stats ? stats.city : "城市资料" }} · {{ stats ? stats.shops + " 家商铺 · " + stats.blogs + " 篇探店笔记" : "数据加载中" }}</p>
-        <h2 class="hero-title">找店、看真实笔记，再决定去不去</h2>
-        <p class="hero-note">笔记是用户发布的体验资料，未经店铺核验；优惠按条件情景估算，不承诺可用。</p>
-        <a class="btn btn-primary" href="/decision.html">按预算找店</a>
+      <section class="hero" aria-labelledby="home-title">
+        <div class="hero-copy">
+          <h1 class="hero-title" id="home-title">在{{ stats && stats.city ? stats.city : '杭州' }}找家合适的店</h1>
+          <p class="hero-note">浏览本地商铺、用户探店笔记和优惠资料。</p>
+          <p v-if="stats" class="hero-fact">{{ stats.shops }} 家商铺 · {{ stats.blogs }} 篇探店笔记</p>
+        </div>
+        <a class="home-assistant" href="/decision.html">
+          <svg class="home-assistant-icon" aria-hidden="true"><use href="./vendor/bootstrap/icons.svg#compass"></use></svg>
+          <span><strong>打开找店助手</strong><span>用一句话说说你想找什么店</span></span>
+          <svg class="home-assistant-arrow" aria-hidden="true"><use href="./vendor/bootstrap/icons.svg#arrow-up-right"></use></svg>
+        </a>
       </section>
 
       <section class="section">
-        <h2 class="section-title">按品类逛</h2>
+        <div class="section-head">
+          <h2 class="section-title">按品类找店</h2>
+        </div>
         <div class="category-grid">
           <button class="category" type="button" v-for="t in types" :key="t.id" @click="toShopList(t.id, t.name)">
-            <img class="category-icon" :src="t.icon" :alt="t.name + '分类图标'" width="150" height="150" loading="lazy">
+            <img class="category-icon" :src="t.icon" alt="" width="44" height="44" loading="lazy">
             <span class="category-name">{{ t.name }}</span>
           </button>
         </div>
       </section>
 
-      <section class="section">
+      <section class="section" :aria-busy="loading ? 'true' : 'false'" aria-labelledby="note-section-title">
         <div class="section-head">
-          <h2 class="section-title">最近在写</h2>
-          <span class="section-meta">共 {{ blogs.length }} 篇</span>
+          <h2 class="section-title" id="note-section-title">探店笔记</h2>
         </div>
 
-        <p v-if="loading && !blogs.length" class="muted">正在加载笔记…</p>
+        <p v-if="loading && !blogs.length" class="muted" role="status">正在加载笔记…</p>
 
-        <div v-else-if="!blogs.length && !error" class="empty">
+        <div v-if="finished && !blogs.length" class="empty">
           <p class="empty-title">还没有笔记</p>
-          <p>成为第一个记录探店体验的人。</p>
         </div>
 
-        <ul v-else class="note-grid">
+        <ul v-if="blogs.length" class="note-grid">
           <li v-for="b in blogs" :key="b.id" class="note-card">
-            <a class="note-media" :href="'/blog-detail.html?id='+b.id" aria-label="查看这篇笔记">
+            <a class="note-media" :href="'/blog-detail.html?id='+b.id" :aria-label="b.title">
               <img class="note-cover" :src="b.cover" :alt="b.title" loading="lazy"
                    @error="onCoverError($event, 'blog')">
             </a>
             <div class="note-body">
               <a class="note-title" :href="'/blog-detail.html?id='+b.id">{{ b.title }}</a>
               <div class="note-meta">
-                <img class="note-avatar" :src="b.avatar" :alt="b.authorName + '的头像'" width="24" height="24" loading="lazy"
+                <img class="note-avatar" :src="b.avatar" alt="" width="24" height="24" loading="lazy"
                      @error="onCoverError($event, 'avatar')">
                 <span class="note-author">{{ b.authorName }}</span>
                 <span class="spacer"></span>
@@ -83,10 +87,11 @@
           </li>
         </ul>
 
-        <button class="btn btn-secondary btn-block loadmore" type="button" v-if="!finished" @click="loadMore" :disabled="loading">
-          {{ loading ? '加载中' : '加载更多笔记' }}
+        <p v-if="notesError" class="notice notice-danger" role="alert">{{ notesError }}</p>
+        <button class="btn btn-secondary btn-block loadmore" type="button" v-if="!finished && (blogs.length || notesError)" @click="loadMore" :disabled="loading">
+          {{ loading ? '加载中' : notesError ? '重试加载笔记' : '加载更多笔记' }}
         </button>
-        <p class="end-note" v-else>已经到底了</p>
+        <p class="end-note" v-if="finished && blogs.length" role="status">已加载全部笔记</p>
       </section>
     </main>
 
@@ -99,6 +104,7 @@
 <script src="./js/common.js"></script>
 <script src="./js/app.js"></script>
 <script>
+  const notePageSize = 10;
   const app = new Vue({
     el: "#app",
     data: {
@@ -107,14 +113,15 @@
       blogs: [],
       stats: null,
       error: "",
-      current: 1,
+      notesError: "",
+      nextPage: 1,
       loading: false,
       finished: false,
     },
     created() {
       this.queryTypes();
       this.queryStats();
-      this.queryBlogs(true);
+      this.loadMore();
     },
     methods: {
       queryTypes() {
@@ -137,28 +144,26 @@
           })
           .catch(() => {this.error = "城市统计暂时无法加载，请刷新重试。";});
       },
-      queryBlogs(reset) {
-        if (this.loading) return;
+      async loadMore() {
+        if (this.loading || this.finished) return;
         this.loading = true;
-        this.error = "";
-        if (reset) {
-          this.current = 1;
-          this.finished = false;
+        this.notesError = "";
+        try {
+          const { data } = await axios.get("/blog/hot", { params: { current: this.nextPage } });
+          if (!Array.isArray(data)) throw new Error("Invalid note page");
+          const seen = new Set(this.blogs.map((note) => note.id));
+          for (const note of data) {
+            if (seen.has(note.id)) continue;
+            this.blogs.push(this.decorate(note));
+            seen.add(note.id);
+          }
+          this.nextPage += 1;
+          this.finished = data.length < notePageSize;
+        } catch (error) {
+          this.notesError = "笔记暂时无法加载，请重试。";
+        } finally {
+          this.loading = false;
         }
-        axios.get("/blog/hot", { params: { current: this.current } })
-          .then(({ data }) => {
-            const list = (data || []).map((b) => this.decorate(b));
-            this.blogs = reset ? list : this.blogs.concat(list);
-            if (!list.length) this.error = "笔记暂时无法加载，请重试。";
-            if (!reset) this.current = Math.max(1, this.current - 1);
-          })
-          .catch(() => {
-            this.error = "笔记暂时无法加载，请重试。";
-            if (!reset) this.current = Math.max(1, this.current - 1);
-          })
-          .then(() => {
-            this.loading = false;
-          });
       },
       decorate(b) {
         const images = splitImages(b.images);
@@ -176,11 +181,6 @@
         if (event.target.dataset.fallback) return;
         event.target.dataset.fallback = "true";
         event.target.src = imageFallback(kind);
-      },
-      loadMore() {
-        if (this.loading) return;
-        this.current += 1;
-        this.queryBlogs(false);
       },
       search() {
         const name = this.keyword.trim();

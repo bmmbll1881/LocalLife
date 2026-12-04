@@ -20,6 +20,7 @@ from app.agent.state import BudgetMatch, DecisionState, ExcludedCandidate, RunEr
 
 
 CANDIDATE_LIMIT = 5
+MAX_DISCOVERY_PAGES = 3
 SCENARIO_VALIDITIES = {"within_window", "unknown"}
 SUGGESTION_LIMITATION = "用户笔记和优惠资格均未经商户核验。"
 EXPENSE_OVER_BUDGET = "本轮优惠情景的人均费用超过人均预算，登记均价的预算判断仅供参考。"
@@ -276,7 +277,7 @@ async def check_conditions(state: DecisionState, context: AgentContext) -> dict:
         return _ask(["preference_text"], "请提供想找的具体商铺类型或名称。")
     limitations = []
     if request.longitude is None:
-        limitations.append("没有位置，只能按名称检索，未按距离筛选")
+        limitations.append("本轮未提供位置，未按距离筛选。")
     return {"status": "running", "missing": [], "limitations": limitations}
 
 
@@ -309,12 +310,15 @@ def _budget_match(shop: dict, budget: int | None) -> BudgetMatch:
 
 async def discover_shops(state: DecisionState, context: AgentContext) -> dict:
     request = state["request"]
+    budget = request["budget_per_person_fen"]
     if request["longitude"] is None:
         name = "search_shops"
         keyword = request.get("search_keyword") or request["preference_text"]
         if len(keyword) > 100:
             return _ask(["preference_text"], "请提供不超过 100 字的商铺名称关键词。")
         arguments = {"keyword": keyword}
+        if budget is not None:
+            arguments["budget_per_person_fen"] = budget
     else:
         if request["radius_m"] is None:
             return _ask(["radius_m"], "你希望在当前位置周围多少米内查找？")
@@ -328,23 +332,85 @@ async def discover_shops(state: DecisionState, context: AgentContext) -> dict:
     result = await context.call_tool(name, **arguments)
     if not result["success"]:
         return {"status": "failed", "errors": [_tool_error(name, result)]}
-    budget = request["budget_per_person_fen"]
     items = result["data"]["items"]
-    candidates = [shop | {"budget_match": _budget_match(shop, budget)}
-                  for shop in items[:CANDIDATE_LIMIT]]
+    scores = dict(result["data"].get("scores") or {})
+    candidates = [shop | {"budget_match": _budget_match(shop, budget)} for shop in items]
     limitations = list(result["data"]["limitations"])
-    if len(items) > CANDIDATE_LIMIT:
-        limitations.append(f"本轮只评估接口返回的前 {CANDIDATE_LIMIT} 家商铺。")
+    errors = []
+    limit = getattr(getattr(context, "budget", None), "candidate_limit", CANDIDATE_LIMIT)
+    page_size = result["data"].get("page_size") or (5 if name == "search_nearby_shops" else 10)
+    raw_has_more = result["data"].get("has_more")
+    may_have_more = raw_has_more if isinstance(raw_has_more, bool) else len(items) >= page_size
+
+    def _qualified_count(rows: list[dict]) -> int:
+        return sum(1 for row in rows if row["budget_match"]["status"] in ("within_budget", "no_budget"))
+
+    page = 2
+    while (
+        may_have_more
+        and page <= MAX_DISCOVERY_PAGES
+        and _qualified_count(candidates) < limit
+        and context.tool_calls < context.budget.max_tool_calls
+    ):
+        next_page = await context.call_tool(name, **arguments, current=page)
+        if next_page["success"]:
+            seen = {shop["shop_id"] for shop in candidates}
+            more = next_page["data"]["items"]
+            scores.update(next_page["data"].get("scores") or {})
+            candidates.extend(
+                shop | {"budget_match": _budget_match(shop, budget)}
+                for shop in more if shop["shop_id"] not in seen
+            )
+            next_has_more = next_page["data"].get("has_more")
+            may_have_more = next_has_more if isinstance(next_has_more, bool) else len(more) >= page_size
+            page += 1
+        else:
+            errors.append(_tool_error(name, next_page))
+            limitations.append(
+                "附近检索的下一页读取失败，本轮只使用已返回的商铺。"
+                if name == "search_nearby_shops"
+                else "商铺检索的下一页读取失败，本轮只使用已返回的商铺。"
+            )
+            break
+
+    screened = len(candidates)
+    if screened > limit:
+        # 先按预算资格、再按距离或评分排序，避免超预算或低相关商铺占满名额。
+        def _sort_key(shop: dict):
+            status_val = shop["budget_match"]["status"]
+            tier = 0 if status_val in ("within_budget", "no_budget") else (1 if status_val == "price_unknown" else 2)
+            if name == "search_nearby_shops":
+                dist = shop.get("distance_m")
+                return (tier, dist if dist is not None else float("inf"), shop["shop_id"])
+            score = scores.get(shop["shop_id"], shop.get("score"))
+            price = shop["budget_match"]["registered_price_per_person_fen"]
+            return (tier, -(score if isinstance(score, int) else 0), price if price is not None else float("inf"), shop["shop_id"])
+
+        candidates.sort(key=_sort_key)
+        candidates = candidates[:limit]
+        limitations.append(f"已筛查 {screened} 家商铺，最多深入评估 {limit} 家。")
+    if may_have_more:
+        limitations.append("本轮筛查范围有限，未读取的结果中可能还有符合条件的商铺。")
+    matched_type_update = {}
+    if name == "search_shops" and state.get("matched_type") is None and result["data"].get("matched_type"):
+        matched_type_update["matched_type"] = result["data"]["matched_type"] | {
+            "match": result["data"].get("match", "category"),
+        }
     if not candidates:
         detail = "，未放宽半径" if name == "search_nearby_shops" else ""
         limitations.append(f"没有找到商铺，未放宽条件{detail}。")
-        return {"status": "completed", "candidates": [], "limitations": limitations}
+        return {"status": "completed", "candidates": [], "limitations": limitations, **matched_type_update}
     limitations.append("登记人均价仅供预算参考，实际费用以商铺为准。")
     if all(shop["budget_match"]["status"] == "over_budget" for shop in candidates):
         limitations.append("本轮候选商铺的登记人均价均超过预算，已跳过优惠评估。")
     if any(shop["budget_match"]["status"] == "price_unknown" for shop in candidates):
         limitations.append("缺少登记人均价的商铺作为待确认备选。")
-    return {"candidates": candidates, "limitations": limitations}
+    return {
+        "candidates": candidates,
+        "limitations": limitations,
+        **matched_type_update,
+        **({"errors": errors} if errors else {}),
+    }
 
 
 async def _call_for_shops(context, name, arguments):

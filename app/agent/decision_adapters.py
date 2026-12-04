@@ -146,6 +146,9 @@ def parse_nearby_response(payload, *, request: NearbyToolInput):
             item.model_dump(mode="json")
             for item in page.items
         ],
+        **({"page_size": page.page_size} if page.page_size is not None else {}),
+        **({"total": page.total} if page.total is not None else {}),
+        **({"has_more": page.has_more} if page.has_more is not None else {}),
         "limitations": list(NEARBY_LIMITATIONS),
     }
 

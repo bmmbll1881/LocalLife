@@ -28,6 +28,12 @@ NAME_SEARCH_LIMITATIONS = [
     "名称检索未核验距离、实际消费、口碑或优惠资格。",
     "current 记录请求页码，接口未回传页码供核对。",
 ]
+CATEGORY_SEARCH_LIMITATIONS = [
+    "按目录精确分类检索，未核验距离、实际消费、口碑或优惠资格。",
+]
+CATEGORY_AND_SHOP_LIMITATIONS = [
+    "关键词同时命中同名商铺与目录分类，已合并返回，未核验距离、实际消费、口碑或优惠资格。",
+]
 TOOL_CALL_METRICS: ContextVar[dict | None] = ContextVar("locallife_tool_call_metrics", default=None)
 
 
@@ -71,7 +77,15 @@ async def _execute(operation):
         ]
     elif isinstance(value, ShopSearchPage):
         data = value.model_dump(mode="json")
-        data["limitations"] = list(NAME_SEARCH_LIMITATIONS)
+        scores = {item.shop_id: item.score for item in value.items if item.score is not None}
+        if scores:
+            data["scores"] = scores
+        if value.match == "category":
+            data["limitations"] = list(CATEGORY_SEARCH_LIMITATIONS)
+        elif value.match == "category_and_shop":
+            data["limitations"] = list(CATEGORY_AND_SHOP_LIMITATIONS)
+        else:
+            data["limitations"] = list(NAME_SEARCH_LIMITATIONS)
     else:
         data = value
 
@@ -131,10 +145,12 @@ def build_tools(
     async def search_shops(
         keyword: str,
         current: int = 1,
+        budget_per_person_fen: int | None = None,
     ) -> dict:
-        return await _execute(
-            client.search_shops(keyword, current=current)
-        )
+        options = {"current": current}
+        if budget_per_person_fen is not None:
+            options["budget_per_person_fen"] = budget_per_person_fen
+        return await _execute(client.search_shops(keyword, **options))
 
     async def list_shop_types() -> dict:
         return await _execute(client.list_shop_types())
@@ -195,7 +211,7 @@ def build_tools(
             "search_shops",
             search_shops,
             SearchShopsInput,
-            "按商铺名称片段检索，不推断分类，不代替附近检索。",
+            "按商铺名称片段或目录中的精确分类检索，不代替附近检索。",
         ),
         (
             "list_shop_types",

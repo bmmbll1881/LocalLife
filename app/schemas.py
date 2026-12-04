@@ -24,8 +24,12 @@ def public(value: Any):
     return value
 
 
-def ok(data=None):
-    return {"success": True, **({"data": public(data)} if data is not None else {})}
+def ok(data=None, *, meta=None):
+    return {
+        "success": True,
+        **({"data": public(data)} if data is not None else {}),
+        **({"meta": public(meta)} if meta is not None else {}),
+    }
 
 
 def fail(message):

@@ -32,7 +32,8 @@
           <a class="appbar-action" href="/shop-map.html">查找附近</a>
         </header>
         <main class="shell-main">
-          <section class="page-body">
+          <section class="page-body" aria-labelledby="shop-search-title">
+            <h2 id="shop-search-title" class="section-title">按名称或分类找店</h2>
             <form @submit.prevent="search">
               <label class="field"
                 ><span class="field-label">店铺名称</span
@@ -40,17 +41,17 @@
                   class="input"
                   type="search"
                   v-model.trim="keyword"
-                  placeholder="输入店铺名称片段" /></label
+                  placeholder="输入部分店名" /></label
               ><button
                 class="btn btn-primary btn-block"
                 type="submit"
                 :disabled="loading"
               >
-                查找店铺
+                搜索
               </button>
             </form>
             <label class="field"
-              ><span class="field-label">或按分类浏览</span
+              ><span class="field-label">店铺分类</span
               ><select
                 class="input"
                 v-model="typeId"
@@ -63,15 +64,17 @@
                 </option>
               </select></label
             >
-            <p class="field-hint">
-              名称查找与分类浏览分别检索。消费信息为资料记录，不代表报价。
-            </p>
-            <div class="actions" role="group" aria-label="分类结果排序">
+            <div
+              v-if="typeId"
+              class="actions"
+              role="group"
+              aria-label="分类结果排序"
+            >
               <button
                 class="btn btn-quiet"
                 type="button"
                 @click="sort('')"
-                :aria-pressed="sortBy===''"
+                :aria-pressed="sortBy==='' ? 'true' : 'false'"
                 :disabled="loading"
               >
                 默认顺序</button
@@ -79,7 +82,7 @@
                 class="btn btn-quiet"
                 type="button"
                 @click="sort('score')"
-                :aria-pressed="sortBy==='score'"
+                :aria-pressed="sortBy==='score' ? 'true' : 'false'"
                 :disabled="!typeId || loading"
               >
                 资料评分</button
@@ -87,57 +90,63 @@
                 class="btn btn-quiet"
                 type="button"
                 @click="sort('comments')"
-                :aria-pressed="sortBy==='comments'"
+                :aria-pressed="sortBy==='comments' ? 'true' : 'false'"
                 :disabled="!typeId || loading"
               >
                 历史评价数
               </button>
             </div>
-            <p class="field-hint">
-              资料排序仅适用于分类浏览，不代表已核验口碑。
-            </p>
-            <p v-if="error" class="notice notice-danger" role="alert">
-              {{error}}
-            </p>
-            <p v-if="loading" role="status">正在加载店铺…</p>
-            <p v-if="!loading&&!error&&!shops.length" class="empty">
-              没有匹配结果，请更换名称或分类。
-            </p>
           </section>
-          <ul class="shop-list">
-            <li v-for="s in shops" :key="s.id">
-              <a class="shop-row" :href="'/shop-detail.html?id='+s.id"
-                ><span class="shop-media"
-                  ><img
-                    :src="image(util.splitImages(s.images)[0])"
-                    alt="店铺资料图片"
-                    @error="onImageError" /></span
-                ><span class="shop-info"
-                  ><span class="shop-name">{{s.name}}</span
-                  ><span v-if="s.avgPrice" class="shop-facts"
-                    >参考消费 ￥{{s.avgPrice}}（口径待确认）</span
-                  ><span v-if="s.score" class="shop-facts"
-                    >资料评分 {{(s.score/10).toFixed(1)}} / 5</span
-                  ><span class="shop-address"
-                    >{{s.address || '地址未提供'}}</span
-                  ></span
-                ></a
+          <section aria-labelledby="shop-results-title">
+            <div class="page-body">
+              <h2 id="shop-results-title" class="section-title">检索结果</h2>
+              <p v-if="shops.length" class="field-hint">
+                评分和消费来自店铺资料。当前价格请向店铺确认。
+              </p>
+              <p v-if="error" class="notice notice-danger no-margin" role="alert">
+                {{error}}
+              </p>
+              <p v-if="loading" role="status">正在加载店铺…</p>
+              <p v-if="!loading&&!error&&!shops.length" class="empty">
+                暂无匹配店铺，请换个店名或分类。
+              </p>
+            </div>
+            <ul v-if="shops.length" class="shop-list" :aria-busy="loading">
+              <li v-for="s in shops" :key="s.id">
+                <a class="shop-row" :href="'/shop-detail.html?id='+s.id">
+                  <span class="shop-media">
+                    <img
+                      :src="image(util.splitImages(s.images)[0])"
+                      alt=""
+                      loading="lazy"
+                      @error="onImageError"
+                    />
+                  </span>
+                  <span class="shop-info">
+                    <span class="shop-name">{{s.name}}</span>
+                    <span class="shop-address">{{s.address || '地址未提供'}}</span>
+                    <span v-if="s.avgPrice" class="shop-facts num">
+                      参考消费 ￥{{s.avgPrice}}（口径待确认）
+                    </span>
+                    <span v-if="s.score" class="shop-facts num">
+                      资料评分 {{(s.score/10).toFixed(1)}} / 5
+                    </span>
+                  </span>
+                </a>
+              </li>
+            </ul>
+            <div v-if="!finished || shops.length" class="page-body">
+              <button
+                v-if="!finished"
+                class="btn btn-secondary btn-block"
+                type="button"
+                @click="query(false)"
+                :disabled="loading"
               >
-            </li>
-          </ul>
-          <section class="page-body">
-            <button
-              v-if="!finished"
-              class="btn btn-secondary btn-block"
-              type="button"
-              @click="query(false)"
-              :disabled="loading"
-            >
-              {{error?'重试加载':'加载更多'}}
-            </button>
-            <p v-if="finished&&shops.length" class="muted">
-              已展示本次检索的全部结果。
-            </p>
+                {{error?'重试加载':'加载更多'}}
+              </button>
+              <p v-if="finished&&shops.length" class="muted">已显示全部结果</p>
+            </div>
           </section>
         </main>
         <tab-bar :active-btn="0"></tab-bar>

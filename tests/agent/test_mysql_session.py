@@ -96,6 +96,30 @@ def test_historical_legacy_orchestration_session_is_readable(ctx):
     assert detail["result"] == accepted | {"orchestration": "pipeline"}
 
 
+def test_session_detail_restores_current_transcript_after_reset(ctx):
+    actor = ctx.register()
+    other = ctx.register()
+    ctx.app.state.agent_model = ScriptedDecisionModel(intent_payload={})
+    ctx.app.state.agent_sessions.max_replays = 1
+    session_id = "history-after-reset"
+    for key, words, reset in (
+        ("before", "旧会话原话", False),
+        ("after", "新会话第一条", True),
+        ("follow", "新会话第二条", False),
+    ):
+        latest = ctx.data("POST", "/agent/turn", actor, json={
+            "session_id": session_id, "text": words, "reset": reset,
+        }, headers={"Idempotency-Key": key})
+    params = {"session_id": session_id}
+    detail = ctx.data("GET", "/agent/sessions/detail", actor, params=params)
+    assert detail["result"] == latest
+    assert detail["history"] == [
+        {"turn_index": 1, "user_text": "新会话第一条", "result": None},
+        {"turn_index": 2, "user_text": "新会话第二条", "result": latest},
+    ]
+    assert ctx.request("GET", "/agent/sessions/detail", other, params=params).status_code == 404
+
+
 def test_upgrade_from_previous_schema_is_repeatable(ctx):
     actor = ctx.register()
     ctx.app.state.agent_model = ScriptedDecisionModel()

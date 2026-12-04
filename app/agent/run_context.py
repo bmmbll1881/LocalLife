@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
 from dataclasses import dataclass, field
 import math
+import os
 import time
 from typing import Any
 
@@ -16,6 +18,19 @@ from app.agent.trace import READ_ONLY_TOOLS, TurnTrace, safe_error
 from app.agent.trace_store import TraceWriteError
 
 
+def default_candidate_limit() -> int:
+    raw = os.getenv("LOCALLIFE_AGENT_CANDIDATE_LIMIT", "").strip()
+    if not raw:
+        return 5
+    try:
+        value = int(raw)
+    except ValueError as error:
+        raise ValueError("LOCALLIFE_AGENT_CANDIDATE_LIMIT 必须是 1 到 10 之间的整数") from error
+    if not 1 <= value <= 10:
+        raise ValueError("LOCALLIFE_AGENT_CANDIDATE_LIMIT 必须在 1 到 10 之间")
+    return value
+
+
 @dataclass(frozen=True)
 class RunBudget:
     max_tool_calls: int = 24
@@ -24,12 +39,15 @@ class RunBudget:
     max_model_calls: int = 20
     max_delegates: int = 8
     delegate_timeout_seconds: float = 12.0
+    candidate_limit: int = field(default_factory=default_candidate_limit)
 
     def __post_init__(self):
-        for name in ("max_tool_calls", "max_concurrency", "max_model_calls", "max_delegates"):
+        for name in ("max_tool_calls", "max_concurrency", "max_model_calls", "max_delegates", "candidate_limit"):
             val = getattr(self, name)
             if type(val) is not int or val < 1:
                 raise ValueError(f"{name} 必须至少为 1")
+        if self.candidate_limit > 10:
+            raise ValueError("candidate_limit 不能超过 10")
         for name in ("max_seconds", "delegate_timeout_seconds"):
             val = getattr(self, name)
             if (
@@ -143,6 +161,13 @@ class AgentContext:
             parent_step_id=parent_step_id,
             _shared=self._shared,
         )
+
+    def seed_voucher_pages(self, pages: list[dict]) -> None:
+        """在服务端兜底试算前注入本轮已获取的优惠快照，供跨子上下文复用。"""
+        for page in pages:
+            shop_id = page.get("shop_id")
+            if isinstance(shop_id, int) and shop_id not in self._voucher_pages:
+                self._voucher_pages[shop_id] = deepcopy(page)
 
     @property
     def budget(self) -> RunBudget:

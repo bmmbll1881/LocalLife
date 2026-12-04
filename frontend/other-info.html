@@ -67,20 +67,22 @@
                 >进入我的主页</a
               ><button
                 v-else
-                class="btn btn-secondary"
+                class="btn"
+                :class="followed ? 'btn-secondary' : 'btn-primary'"
                 type="button"
                 @click="follow"
                 :disabled="following || loading"
+                :aria-pressed="followed ? 'true' : 'false'"
               >
-                {{followed?'取消关注':'关注'}}
+                {{following ? '处理中' : followed ? '取消关注' : '关注'}}
               </button>
             </div>
           </section>
           <section class="page-body">
             <h2 class="section-title">探店笔记</h2>
-            <p v-if="!loading&&!error&&!posts.length" class="empty">
-              还没有公开笔记。
-            </p>
+            <div v-if="!loading&&!error&&!posts.length" class="empty">
+              <p class="empty-title">还没有公开笔记</p>
+            </div>
             <ul class="plain-list">
               <li class="entry" v-for="b in posts" :key="b.id">
                 <a class="entry-media" :href="'/blog-detail.html?id='+b.id"
@@ -94,7 +96,7 @@
                   <a class="entry-title" :href="'/blog-detail.html?id='+b.id"
                     >{{b.title}}</a
                   >
-                  <p class="entry-meta">{{b.liked || 0}} 赞</p>
+                  <p class="entry-meta"><span class="num">{{b.liked || 0}}</span> 赞</p>
                 </div>
               </li>
             </ul>
@@ -111,7 +113,7 @@
           <section v-if="profile.id && profile.id!==user.id" class="page-body">
             <h2 class="section-title">共同关注</h2>
             <p v-if="!loading && !error && !common.length" class="muted">
-              暂无共同关注。
+              暂无共同关注
             </p>
             <ul class="plain-list">
               <li v-for="person in common" :key="person.id">

@@ -44,46 +44,48 @@
         <p v-if="loading" class="page-loading" role="status">正在加载…</p>
         <main class="shell-main">
           <section class="page-body">
-            <p class="muted">
-              查看笔记收到的点赞与新的关注。这里不提供私信或未读数。
-            </p>
-            <div class="actions">
+            <div class="row messages-lede">
+              <p class="muted">
+                查看笔记点赞和关注通知。
+              </p>
               <button
-                class="btn btn-secondary"
+                class="btn btn-quiet messages-refresh"
                 type="button"
                 @click="load"
                 :disabled="loading"
               >
-                刷新消息
+                {{ loading ? '刷新中' : '刷新' }}
               </button>
             </div>
             <div class="tabs" role="group" aria-label="消息类型">
               <button
                 class="tab"
                 type="button"
-                :aria-pressed="tab==='all'"
+                :aria-pressed="tab==='all' ? 'true' : 'false'"
                 @click="tab='all'"
               >
                 全部</button
               ><button
                 class="tab"
                 type="button"
-                :aria-pressed="tab==='like'"
+                :aria-pressed="tab==='like' ? 'true' : 'false'"
                 @click="tab='like'"
               >
                 点赞</button
               ><button
                 class="tab"
                 type="button"
-                :aria-pressed="tab==='follow'"
+                :aria-pressed="tab==='follow' ? 'true' : 'false'"
                 @click="tab='follow'"
               >
                 关注
               </button>
             </div>
-            <p v-if="!loading && !error && !visible.length" class="empty">
-              暂无这类消息。每类最多展示最近 30 条记录。
-            </p>
+            <p class="muted messages-limit">每种消息最多显示最近 30 条</p>
+            <div v-if="!loading && !error && !visible.length" class="empty">
+              <p class="empty-title">{{ tab==='like' ? '还没有点赞' : tab==='follow' ? '还没有新的关注' : '还没有消息' }}</p>
+              <p class="muted">{{ tab==='like' ? '你的笔记收到点赞后会出现在这里。' : tab==='follow' ? '有人关注你后会出现在这里。' : '笔记点赞和新的关注会按时间排列在这里。' }}</p>
+            </div>
             <ul class="plain-list">
               <li class="message" v-for="m in visible" :key="m.key">
                 <img
@@ -93,7 +95,7 @@
                   @error="onImageError"
                 />
                 <div class="message-body">
-                  <p>
+                  <p class="message-text">
                     <a :href="'/other-info.html?id='+m.userId"
                       >{{m.nickName || '用户 '+m.userId}}</a
                     >

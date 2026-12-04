@@ -45,110 +45,125 @@
         <main class="shell-main">
           <section v-if="user.id" class="page-body">
             <p class="muted">
-              记录你在各类店铺的真实体验，请勿发布他人隐私或未经证实的事实。
+              写下亲身体验。发布前请移除他人的隐私信息。
             </p>
             <form @submit.prevent="publish">
-              <label class="field"
-                ><span class="field-label">标题</span
-                ><input
+              <label class="field">
+                <span class="field-label">标题</span>
+                <input
                   class="input"
                   v-model="title"
                   required
                   maxlength="255"
-                  placeholder="这次体验有什么值得记录" /></label
-              ><label class="field"
-                ><span class="field-label">正文</span
-                ><textarea
+                  placeholder="用一句话概括体验"
+                />
+              </label>
+              <label class="field">
+                <span class="field-label">正文</span>
+                <textarea
                   class="input"
                   v-model="content"
                   required
                   maxlength="2048"
-                  placeholder="服务、环境、项目或商品体验，以及需要提醒的事项"
+                  aria-describedby="note-character-count"
+                  placeholder="例如：这次体验、实际消费和想提醒读者的事"
                 ></textarea>
+                <span id="note-character-count" class="field-hint num">
+                  {{content.length}} / 2048 字符
+                </span>
               </label>
-              <p class="field-hint">{{content.length}} / 2048 字符</p>
-              <div class="field">
-                <span class="field-label">照片（至少 1 张，最多 9 张）</span
-                ><input
-                  type="file"
-                  aria-label="上传笔记照片"
-                  accept="image/jpeg,image/png,image/gif,image/webp"
-                  multiple
-                  @change="upload"
-                  :disabled="uploading || busy || photos.length>=9"
-                />
-                <p class="field-hint">每张不超过 10MB；上传期间请勿离开。</p>
-              </div>
-              <div class="photo-grid">
-                <div class="photo-cell" v-for="(path,i) in photos" :key="path">
-                  <img
-                    :src="image(path)"
-                    alt="待发布的笔记照片"
-                    @error="onImageError"
-                  /><button
-                    class="photo-remove"
-                    type="button"
-                    aria-label="删除这张照片"
-                    @click="removePhoto(i)"
-                    :disabled="busy || uploading"
-                  >
-                    <icon name="close"></icon>
-                  </button>
+              <section class="field" aria-labelledby="note-photos-title">
+                <h2 class="section-title" id="note-photos-title">照片</h2>
+                <label class="field">
+                  <span class="field-label">选择照片</span>
+                  <input
+                    type="file"
+                    aria-label="上传笔记照片"
+                    aria-describedby="note-photos-hint"
+                    accept="image/jpeg,image/png,image/gif,image/webp"
+                    multiple
+                    @change="upload"
+                    :disabled="uploading || busy || photos.length>=9"
+                  />
+                  <span class="field-hint" id="note-photos-hint">上传 1 至 9 张，每张不超过 10 MB</span>
+                </label>
+                <div v-if="photos.length" class="photo-grid">
+                  <div class="photo-cell" v-for="(path,i) in photos" :key="path">
+                    <img
+                      :src="image(path)"
+                      :alt="'待发布的笔记照片 '+(i+1)"
+                      @error="onImageError"
+                    />
+                    <button
+                      class="photo-remove"
+                      type="button"
+                      :aria-label="'删除照片 '+(i+1)"
+                      @click="removePhoto(i)"
+                      :disabled="busy || uploading"
+                    >
+                      <icon name="close"></icon>
+                    </button>
+                  </div>
                 </div>
-              </div>
-              <h2 class="section-title">关联店铺</h2>
-              <p v-if="selected.id" class="notice notice-ok no-margin">
-                已选择：{{selected.name}}
-              </p>
-              <label class="field"
-                ><span class="field-label">按名称搜索店铺</span
-                ><input
-                  class="input"
-                  type="search"
-                  v-model.trim="keyword"
-                  @keydown.enter.prevent="searchShops(true)"
-                  placeholder="输入真实店铺名称片段" /></label
-              ><button
-                class="btn btn-secondary"
-                type="button"
-                @click="searchShops(true)"
-                :disabled="searching || busy"
-              >
-                {{searching?'查找中…':'查找店铺'}}
-              </button>
-              <p
-                v-if="searched&&!searching&&!shops.length&&!shopError"
-                class="field-hint"
-              >
-                暂无匹配店铺，请换个名称。
-              </p>
-              <p v-if="shopError" role="alert">{{shopError}}</p>
-              <ul class="plain-list">
-                <li v-for="s in shops" :key="s.id">
-                  <button
-                    class="select-shop"
-                    type="button"
-                    :aria-pressed="selected.id===s.id"
-                    @click="selected=s"
-                    :disabled="busy"
-                  >
-                    <span
-                      >{{s.name}}<span class="field-hint"
-                        >{{s.address || '地址未提供'}}</span
-                      ></span
-                    ><span>{{selected.id===s.id?'已选':'选择'}}</span>
-                  </button>
-                </li>
-              </ul>
+              </section>
+              <section class="field" aria-labelledby="note-shop-title">
+                <h2 class="section-title" id="note-shop-title">关联店铺</h2>
+                <p v-if="selected.id" class="field-hint" role="status">
+                  已选店铺 <strong>{{selected.name}}</strong>
+                </p>
+                <label class="field">
+                  <span class="field-label">按名称搜索店铺</span>
+                  <input
+                    class="input"
+                    type="search"
+                    v-model.trim="keyword"
+                    @keydown.enter.prevent="searchShops(true)"
+                    placeholder="输入部分店名"
+                  />
+                </label>
+                <button
+                  class="btn btn-secondary"
+                  type="button"
+                  @click="searchShops(true)"
+                  :disabled="searching || busy"
+                >
+                  {{searching?'查找中…':'查找店铺'}}
+                </button>
+                <p
+                  v-if="searched&&!searching&&!shops.length&&!shopError"
+                  class="field-hint"
+                >
+                  暂无匹配店铺，请换个名称。
+                </p>
+                <p v-if="shopError" role="alert">{{shopError}}</p>
+                <ul v-if="shops.length" class="plain-list" :aria-busy="searching">
+                  <li v-for="s in shops" :key="s.id">
+                    <button
+                      class="select-shop"
+                      type="button"
+                      :aria-pressed="selected.id===s.id ? 'true' : 'false'"
+                      @click="selected=s"
+                      :disabled="busy"
+                    >
+                      <span>
+                        {{s.name}}
+                        <span class="field-hint">{{s.address || '地址未提供'}}</span>
+                      </span>
+                      <span>{{selected.id===s.id?'已选':'选择'}}</span>
+                    </button>
+                  </li>
+                </ul>
+                <button
+                  v-if="shops.length&&!shopFinished"
+                  class="btn btn-quiet"
+                  type="button"
+                  @click="searchShops(false)"
+                  :disabled="searching || busy"
+                >
+                  更多店铺
+                </button>
+              </section>
               <button
-                v-if="shops.length&&!shopFinished"
-                class="btn btn-quiet"
-                type="button"
-                @click="searchShops(false)"
-                :disabled="searching || busy"
-              >
-                更多店铺</button
-              ><button
                 class="btn btn-primary btn-block"
                 type="submit"
                 :disabled="busy || uploading"

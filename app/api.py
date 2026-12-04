@@ -2,6 +2,7 @@ from datetime import datetime
 import json
 import logging
 import time
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 
@@ -31,6 +32,11 @@ log = logging.getLogger(__name__)
 
 def service(request: Request):
     return request.app.state.service
+
+
+@router.get("/user/auth-methods", tags=["用户"])
+def auth_methods():
+    return ok({"verification_code": settings.app_env == "development"})
 
 
 @router.post("/user/code", tags=["用户"])
@@ -207,29 +213,81 @@ def shops_by_type(typeId: int, current: int = Query(1, ge=1),
                   sortBy: str = Query("", pattern="^(score|comments)$"),
                   x: float | None = Query(None, ge=-180, le=180),
                   y: float | None = Query(None, ge=-85.05112878, le=85.05112878),
-                  radius: int = Query(5000, ge=1, le=50000), svc=Depends(service)):
-    start = (current - 1) * 5
+                  radius: int = Query(5000, ge=1, le=50000), svc=Depends(service),
+                  page_size: Annotated[int, Query(alias="pageSize", ge=1, le=50)] = 5):
+    start = (current - 1) * page_size
     if (x is None) != (y is None):
         raise BusinessError("经纬度必须同时提供")
     if x is None or y is None:
         order = {"score": "score DESC, id", "comments": "comments DESC, id"}.get(sortBy, "id")
-        return ok(svc.db.rows(f"SELECT * FROM tb_shop WHERE type_id=:type ORDER BY {order} LIMIT 5 OFFSET :offset",
-                              {"type": typeId, "offset": start}))
+        one_fn = getattr(svc.db, "one", None)
+        total = one_fn("SELECT COUNT(*) AS c FROM tb_shop WHERE type_id=:type", {"type": typeId})["c"] if callable(one_fn) else None
+        rows = svc.db.rows(
+            f"SELECT * FROM tb_shop WHERE type_id=:type ORDER BY {order} LIMIT :limit OFFSET :offset",
+            {"type": typeId, "limit": page_size, "offset": start},
+        )
+        return ok(rows, meta={
+            "current": current,
+            "page_size": page_size,
+            **({"total": total, "has_more": start + len(rows) < total} if total is not None else {"has_more": len(rows) >= page_size}),
+        })
     # GEORADIUS keeps nearby search available on Redis 5.x Windows distributions.
     locations = svc.redis.georadius(f"shop:geo:{typeId}", x, y, radius, unit="m",
-                                    withdist=True, count=current * 5, sort="ASC")
-    selected = locations[start:current * 5]
+                                    withdist=True, count=current * page_size + 1, sort="ASC")
+    has_more = len(locations) > current * page_size
+    selected = locations[start:current * page_size]
     rows = svc.db.by_ids("tb_shop", [item[0] for item in selected])
     distances = {int(item[0]): item[1] for item in selected}
     for row in rows:
         row["distance"] = distances[row["id"]]
-    return ok(rows)
+    return ok(rows, meta={"current": current, "page_size": page_size, "has_more": has_more})
 
 
 @router.get("/shop/of/name", tags=["商铺"])
-def shops_by_name(name: str = "", current: int = Query(1, ge=1), svc=Depends(service)):
-    return ok(svc.db.rows("SELECT * FROM tb_shop WHERE name LIKE :name ORDER BY id LIMIT 10 OFFSET :offset",
-                          {"name": f"%{name}%", "offset": (current - 1) * 10}))
+def shops_by_name(name: str = "", current: int = Query(1, ge=1),
+                  match_category: bool = Query(False, alias="matchCategory"),
+                  budget_per_person_fen: int | None = Query(None, alias="budgetPerPersonFen", ge=0, le=1_000_000_000),
+                  svc=Depends(service),
+                  page_size: Annotated[int, Query(alias="pageSize", ge=1, le=50)] = 10):
+    offset = (current - 1) * page_size
+    order = "s.id"
+    params: dict[str, object] = {"name": f"%{name}%"}
+    if budget_per_person_fen is not None:
+        # 商铺登记价记录为整数元，预算仍以整数分传输。
+        order = "CASE WHEN s.avg_price <= :budget THEN 0 WHEN s.avg_price IS NULL THEN 1 ELSE 2 END, s.id"
+        params["budget"] = budget_per_person_fen // 100
+    where = "s.name LIKE :name"
+    match_mode = "name"
+    matched_type = None
+    one_fn = getattr(svc.db, "one", None)
+    if match_category and callable(one_fn) and (keyword := name.strip()):
+        matched_type = one_fn(
+            "SELECT id, name FROM tb_shop_type WHERE TRIM(name)=:exact ORDER BY id LIMIT 1",
+            {"exact": keyword},
+        )
+        if matched_type:
+            params["exact"] = keyword
+            params["type_id"] = matched_type["id"]
+            exact_shop = bool(one_fn("SELECT 1 FROM tb_shop WHERE TRIM(name)=:exact LIMIT 1", {"exact": keyword}))
+            if exact_shop:
+                match_mode = "category_and_shop"
+                order = f"CASE WHEN TRIM(s.name)=:exact THEN 0 ELSE 1 END, {order}"
+            else:
+                match_mode = "category"
+            where = "(s.type_id=:type_id OR TRIM(s.name)=:exact)"
+    total = one_fn(f"SELECT COUNT(*) AS c FROM tb_shop s WHERE {where}", params)["c"] if callable(one_fn) else None
+    rows = svc.db.rows(
+        f"SELECT s.* FROM tb_shop s WHERE {where} ORDER BY {order} LIMIT :limit OFFSET :offset",
+        params | {"limit": page_size, "offset": offset},
+    )
+    meta = {
+        "current": current,
+        "page_size": page_size,
+        **({"total": total, "has_more": offset + len(rows) < total} if total is not None else {"has_more": len(rows) >= page_size}),
+        "match": match_mode,
+        **({"type_id": matched_type["id"], "type_name": matched_type["name"]} if matched_type else {}),
+    }
+    return ok(rows, meta=meta)
 
 
 @router.get("/shop/{shop_id}", tags=["商铺"])

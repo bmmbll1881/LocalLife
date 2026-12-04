@@ -27,10 +27,11 @@ class EvidenceToolInput(ShopToolInput):
 
 
 class SearchShopsInput(AgentModel):
-    """按商铺名称片段检索，不把名称当成分类或偏好。"""
+    """按商铺名称片段或目录中的精确分类检索。"""
 
     keyword: str = Field(min_length=1, max_length=100)
     current: PositiveInt = 1
+    budget_per_person_fen: int | None = Field(default=None, strict=True, ge=0, le=1_000_000_000)
 
 
 class NearbyToolInput(AgentModel):

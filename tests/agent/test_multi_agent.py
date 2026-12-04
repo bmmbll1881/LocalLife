@@ -282,7 +282,7 @@ def test_subtask_voucher_snapshot_isolation_and_same_batch_rejection():
                 client,
                 DecisionRequest(people=2, preference_text="火锅12"),
                 bill_amount_fen=15000,
-                conditions_confirmed=True,
+                conditions_confirmed=False,
                 model=_CustomMultiModel(master_fn, worker_fn),
             )
             assert result["status"] == "completed"

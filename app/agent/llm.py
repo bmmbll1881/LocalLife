@@ -46,8 +46,35 @@ class ModelNotConfigured(RuntimeError):
     """缺少模型配置。"""
 
 
+class ModelUnavailableError(RuntimeError):
+    """上游模型服务暂不可用。"""
+
+    code = "model_unavailable"
+
+
 class ModelOutputError(RuntimeError):
     """模型响应无法通过输出契约。"""
+
+
+def is_timeout_error(error: Exception) -> bool:
+    if isinstance(error, (TimeoutError, httpx2.TimeoutException)):
+        return True
+    return "Timeout" in type(error).__name__
+
+
+def is_upstream_unavailable_error(error: Exception) -> bool:
+    if is_timeout_error(error):
+        return False
+    status_code = getattr(error, "status_code", None)
+    if isinstance(status_code, int) and status_code in _RETRYABLE_STATUS_CODES:
+        return True
+    if isinstance(error, (httpx2.TransportError, ConnectionError)):
+        return True
+    name = type(error).__name__
+    return any(
+        token in name
+        for token in ("Connection", "RateLimit", "InternalServer", "APIStatus", "APIConnection")
+    )
 
 
 @dataclass(frozen=True)

@@ -78,7 +78,16 @@ class Service:
 
     def initialize_redis(self):
         """First-run projection initialization while incoming traffic is stopped."""
-        for shop in self.db.rows('SELECT id,type_id,x,y FROM tb_shop'):
+        self.redis.delete("shopTypeList")
+        geo_keys = {f"shop:geo:{row['id']}" for row in self.db.rows("SELECT id FROM tb_shop_type")}
+        shops = self.db.rows("SELECT id,type_id,x,y FROM tb_shop")
+        geo_keys.update(f"shop:geo:{shop['type_id']}" for shop in shops)
+        scan_iter = getattr(self.redis, "scan_iter", None)
+        if callable(scan_iter):
+            geo_keys.update(scan_iter("shop:geo:*"))
+        for key in geo_keys:
+            self.redis.delete(key)
+        for shop in shops:
             self.redis.delete(f"cache:shop:{shop['id']}")
             self.redis.geoadd(f"shop:geo:{shop['type_id']}", [shop['x'], shop['y'], str(shop['id'])])
         for user in self.db.rows('SELECT DISTINCT user_id FROM tb_follow'):

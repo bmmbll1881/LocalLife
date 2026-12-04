@@ -44,6 +44,7 @@
         <p v-if="loading" class="page-loading" role="status">正在加载…</p>
         <main class="shell-main">
           <section v-if="user.id" class="page-body">
+            <h2 class="section-title">个人资料</h2>
             <div class="avatar-row">
               <img
                 class="profile-avatar"
@@ -85,6 +86,7 @@
                   v-model="form.introduce"
                   maxlength="128"
                 ></textarea>
+                <span class="field-hint">最多 128 字，会显示在主页简介</span>
               </label>
               <div class="form-grid">
                 <label class="field"
@@ -118,9 +120,8 @@
           </section>
           <section v-if="user.id" class="page-body">
             <h2 class="section-title">修改密码</h2>
-            <p class="muted">
-              新密码为 8–64
-              位，须含字母和数字。尚未设置密码的账号可在登录页使用验证码重置。
+            <p class="muted" id="password-hint">
+              新密码为 8 至 64 位，须含字母和数字。尚未设置密码的账号可在登录页使用验证码重置。
             </p>
             <form @submit.prevent="changePassword">
               <label class="field"
@@ -139,6 +140,7 @@
                   v-model="password.newPassword"
                   minlength="8"
                   maxlength="64"
+                  aria-describedby="password-hint"
                   required
                   autocomplete="new-password" /></label
               ><label class="field"

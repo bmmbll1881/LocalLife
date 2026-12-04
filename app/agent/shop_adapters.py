@@ -15,6 +15,11 @@ class ShopSearchPage(AgentModel):
         ge=1,
     )
     items: list[ShopCandidate]
+    page_size: int | None = Field(default=None, strict=True, ge=1, exclude_if=lambda value: value is None)
+    total: int | None = Field(default=None, strict=True, ge=0, exclude_if=lambda value: value is None)
+    has_more: bool | None = Field(default=None, strict=True, exclude_if=lambda value: value is None)
+    match: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    matched_type: dict | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ShopSearchResponseError(ValueError):
@@ -66,6 +71,7 @@ def parse_shop_search_response(
             address=row.get("address"),
             distance_m=row.get("distance"),
             registered_price_per_person_yuan=row.get("avgPrice"),
+            score=row.get("score"),
         )
 
         if item.shop_id in seen:
@@ -76,7 +82,26 @@ def parse_shop_search_response(
         seen.add(item.shop_id)
         items.append(item)
 
+    meta = payload.get("meta")
+    extra: dict[str, Any] = {}
+    if isinstance(meta, dict):
+        if type(meta.get("pageSize")) is int and meta["pageSize"] >= 1:
+            extra["page_size"] = meta["pageSize"]
+        if type(meta.get("total")) is int and meta["total"] >= 0:
+            extra["total"] = meta["total"]
+        if type(meta.get("hasMore")) is bool:
+            extra["has_more"] = meta["hasMore"]
+        if isinstance(meta.get("match"), str) and meta["match"].strip():
+            extra["match"] = meta["match"].strip()
+        if type(meta.get("typeId")) is int and meta["typeId"] > 0 and isinstance(meta.get("typeName"), str):
+            extra["matched_type"] = {
+                "type_id": meta["typeId"],
+                "name": meta["typeName"],
+                "source": {"url": "/api/shop-type/list"},
+            }
+
     return ShopSearchPage(
         current=requested_current,
         items=items,
+        **extra,
     )

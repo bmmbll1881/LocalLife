@@ -15,12 +15,15 @@ from langchain_core.language_models import BaseChatModel
 from pydantic import Field, model_validator
 
 from app.agent.business_client import BusinessAPIClient
-from app.agent.intent import MAX_TEXT, extract_request
-from app.agent.llm import ModelNotConfigured
+from app.agent.intent import (
+    MAX_TEXT, ClearableField, IntentError, budget_reply, extract_request, mentions_budget_amount, read_turn_edits,
+)
+from app.agent.llm import ModelNotConfigured, ModelUnavailableError
 from app.agent.memory import Episode, MemoryUse, apply_memory
 from app.agent.multi_agent import run_multi_agent
 from app.agent.run_context import AgentContext, RunBudget, RunLimitExceeded
 from app.agent.schemas import AgentModel, DecisionRequest
+from app.agent.state import initial_state
 from app.agent.tool_agent import run_tool_agent
 from app.agent.trace import READ_ONLY_TOOLS, TurnTrace
 from app.agent.trace_store import TraceWriteError
@@ -38,7 +41,7 @@ Orchestration = Literal["single_agent", "multi_agent"]
 StoredOrchestration = Literal[
     "single_agent", "multi_agent", "agent", "pipeline", "supervisor", "model_planner"
 ]
-ClearableField = Literal["budget_per_person_fen", "radius_m", "location", "bill_amount_fen"]
+INTENT_TIMEOUT_SECONDS = 8.0
 TERMINAL_ERROR_CODES = (
     "timeout", "auth_error", "model_budget_exceeded", "delegate_budget_exceeded",
     "budget_exceeded", "tool_forbidden",
@@ -124,6 +127,9 @@ class SessionState(AgentModel):
     bill_amount_fen: int | None = _bill_field()
     conditions_confirmed: bool = False
     confirmed_conditions_fingerprint: str | None = None
+    cleared_memory_fields: list[Literal["budget_per_person_fen", "radius_m"]] = Field(
+        default_factory=list, exclude_if=lambda value: not value,
+    )
     turns: list[TurnRecord] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
@@ -413,11 +419,13 @@ async def run_turn(
         if not request.reset and len(session.state.turns) >= store.max_turns:
             raise SessionLimitExceeded("max_turns_exceeded", "会话轮次已达上限。")
         # 编排模式由服务端发布决定，并在会话首次落库后锁定；不允许会话内切换。
-        orchestration: StoredOrchestration = (
-            session.state.turns[-1].orchestration
-            if session.state.turns and not request.reset
+        stored_mode = (
+            session.state.turns[0].orchestration
+            if session.state.turns
             else request.orchestration
         )
+        # 历史首轮保留原标签。续轮和新回执记录实际执行的模式。
+        orchestration: Orchestration = "multi_agent" if stored_mode == "multi_agent" else "single_agent"
         if model is None:
             raise ModelNotConfigured("请配置 Agent 模型。")
         if trace is not None:
@@ -433,7 +441,36 @@ async def run_turn(
             agent_id=agent_id,
         )
         update = DecisionRequest()
-        if request.text is not None:
+        edits = read_turn_edits(request.text) if request.text is not None else None
+        text_to_extract = edits.text if edits is not None else ""
+        clear_fields = set(request.clear_fields)
+        bill_amount_fen = request.bill_amount_fen
+        confirmation = request.conditions_confirmed
+        if edits is not None:
+            clear_fields.update(edits.clear_fields)
+            if edits.bill_amount_fen is not None:
+                if bill_amount_fen is not None and bill_amount_fen != edits.bill_amount_fen:
+                    raise IntentError("消息中的整桌账单与随消息提交的金额不一致。")
+                bill_amount_fen = edits.bill_amount_fen
+            if edits.conditions_confirmed is not None:
+                if confirmation is not None and confirmation != edits.conditions_confirmed:
+                    raise IntentError("请明确是否接受优惠试算的适用假设。")
+                confirmation = edits.conditions_confirmed
+            if "location" in clear_fields and request.location is not None:
+                raise IntentError("请在本轮选择使用当前位置或清除当前位置。")
+            if "bill_amount_fen" in clear_fields and (bill_amount_fen is not None or confirmation is True):
+                raise IntentError("请在本轮选择取消账单或确认账单试算。")
+        awaiting_budget = bool(
+            not request.reset and session.state.turns
+            and "budget_per_person_fen" in session.state.turns[-1].missing
+        )
+        answered_budget = budget_reply(text_to_extract) if awaiting_budget else None
+        if answered_budget is not None:
+            update = DecisionRequest(
+                budget_per_person_fen=answered_budget * 100,
+                **({"longitude": request.location[0], "latitude": request.location[1]} if request.location else {}),
+            )
+        elif text_to_extract:
             turn_context.consume_model_call()
             intent_step_id: str | None = None
             intent_stats: dict[str, Any] = {}
@@ -445,21 +482,27 @@ async def run_turn(
                     input_data={"text_len": len(request.text), "has_location": request.location is not None},
                 )
             try:
+                intent_budget = min(turn_context.check_time(), INTENT_TIMEOUT_SECONDS)
+                intent_deadline = time.monotonic() + intent_budget
                 extract_kwargs = _call_optional_kwargs(
                     extract_request,
                     {
                         "location": request.location,
-                        "remaining": turn_context.check_time,
+                        "remaining": lambda: min(
+                            turn_context.check_time(),
+                            max(0.0, intent_deadline - time.monotonic()),
+                        ),
                         "stats": intent_stats,
+                        "clarify_budget": True,
                     },
                 )
                 update = await asyncio.wait_for(
                     extract_request(
-                        request.text,
+                        text_to_extract,
                         model=model,
                         **extract_kwargs,
                     ),
-                    timeout=turn_context.check_time(),
+                    timeout=intent_budget,
                 )
             except TimeoutError as error:
                 if intent_step_id is not None and trace is not None:
@@ -474,6 +517,18 @@ async def run_turn(
                     )
                 raise RunLimitExceeded("timeout", "本轮运行时间已达上限。") from error
             except TraceWriteError:
+                raise
+            except ModelUnavailableError as error:
+                if intent_step_id is not None and trace is not None:
+                    await trace.finish_step(
+                        intent_step_id,
+                        status="failed",
+                        attempt=intent_stats.get("attempts", 1),
+                        retries=intent_stats.get("retries", 0),
+                        error_code="model_unavailable",
+                        error_message=str(error),
+                        duration_ms=intent_stats.get("duration_ms"),
+                    )
                 raise
             except Exception as error:
                 if intent_step_id is not None and trace is not None:
@@ -504,12 +559,28 @@ async def run_turn(
                     )
         elif request.conditions is not None:
             update = request.conditions
+        elif request.location is not None:
+            update = DecisionRequest(longitude=request.location[0], latitude=request.location[1])
 
+        if ("budget_per_person_fen" in clear_fields and update.budget_per_person_fen is not None
+                or "radius_m" in clear_fields and update.radius_m is not None):
+            raise IntentError("请在本轮选择取消条件或提供新值。")
         base = DecisionRequest() if request.reset else session.state.conditions
-        explicit_conditions = merge_conditions(base, update, clear_fields=request.clear_fields)
+        explicit_conditions = merge_conditions(base, update, clear_fields=clear_fields)
+        saved_clears = set() if request.reset else set(session.state.cleared_memory_fields)
+        cleared_memory_fields = [
+            name for name in ("budget_per_person_fen", "radius_m")
+            if getattr(explicit_conditions, name) is None and (name in clear_fields or name in saved_clears)
+        ]
         next_conditions = explicit_conditions
         memory_uses = []
         turn_limitations: list[str] = []
+        budget_needs_clarification = (
+            update.budget_per_person_fen is None and "budget_per_person_fen" not in clear_fields
+            and (mentions_budget_amount(text_to_extract) or (edits is not None and awaiting_budget))
+        )
+        if budget_needs_clarification:
+            turn_limitations.append("未识别到人均预算，本轮未按原文金额更新预算。")
         memory_read_failed = False
         memory_reader = getattr(session, "memory_context", None) if request.memory_enabled else None
         if memory_reader is not None:
@@ -536,21 +607,21 @@ async def run_turn(
                     explicit_conditions,
                     profile,
                     candidates,
-                    skip_fields=frozenset(request.clear_fields),
+                    skip_fields=frozenset(cleared_memory_fields),
                 )
         previous_bill = None if request.reset else session.state.bill_amount_fen
-        if "bill_amount_fen" in request.clear_fields:
+        if "bill_amount_fen" in clear_fields:
             next_bill = None
-        elif request.bill_amount_fen is not None:
-            next_bill = request.bill_amount_fen
+        elif bill_amount_fen is not None:
+            next_bill = bill_amount_fen
         else:
             next_bill = previous_bill
         previous_confirmed = (
             False if request.reset else session.state.conditions_confirmed
         )
         next_confirmed = (
-            request.conditions_confirmed
-            if request.conditions_confirmed is not None
+            confirmation
+            if confirmation is not None
             else previous_confirmed
         )
         confirmed_fingerprint = sha256(next_conditions.model_dump_json().encode()).hexdigest()
@@ -558,7 +629,7 @@ async def run_turn(
         conditions_changed = (confirmed_fingerprint != previous_fingerprint if previous_fingerprint is not None
                               else next_conditions != base)
         changed = conditions_changed or next_bill != previous_bill
-        if changed and request.conditions_confirmed is not True:
+        if (changed and confirmation is not True) or (edits is not None and next_bill is None):
             next_confirmed = False
 
         runner = run_multi_agent if orchestration == "multi_agent" else run_tool_agent
@@ -575,11 +646,21 @@ async def run_turn(
             },
         )
         try:
-            decision = await runner(
-                client,
-                next_conditions,
-                **runner_kwargs,
-            )
+            missing = []
+            question = ""
+            if budget_needs_clarification:
+                missing = ["budget_per_person_fen"]
+                question = "你的人均预算上限是多少？也可以回复「不限预算」。"
+            elif edits is not None and edits.conditions_confirmed and next_bill is None:
+                missing = ["bill_amount_fen"]
+                question = "试算前需要你给出整桌账单金额，例如「整桌账单 200 元」。"
+            if missing:
+                decision = initial_state(next_conditions, bill_amount_fen=next_bill,
+                                         conditions_confirmed=next_confirmed) | {
+                    "status": "needs_input", "missing": missing, "question": question,
+                }
+            else:
+                decision = await runner(client, next_conditions, **runner_kwargs)
             status = decision.get("status")
             if status == "failed":
                 for error in decision.get("errors", []):
@@ -626,6 +707,7 @@ async def run_turn(
                 "bill_amount_fen": next_bill,
                 "conditions_confirmed": next_confirmed,
                 "confirmed_conditions_fingerprint": confirmed_fingerprint if next_confirmed else None,
+                "cleared_memory_fields": cleared_memory_fields,
                 "turns": new_turns,
                 "updated_at": now,
             })

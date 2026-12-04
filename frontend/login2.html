@@ -12,6 +12,7 @@
   <meta name="theme-color" content="#f4f1ea" />
   <link rel="icon" href="./favicon.ico">
   <link rel="stylesheet" href="./css/app.css">
+  <link rel="stylesheet" href="./css/pages.css">
 </head>
 <body>
 <div id="app">
@@ -19,10 +20,13 @@
     <main class="shell-main">
       <div class="auth">
         <h1 class="auth-title">密码登录</h1>
-        <p class="auth-lead">正在跳转到登录页…</p>
+        <p class="auth-lead">正在打开密码登录。</p>
         <p class="auth-switch">
-          <a class="auth-link" href="/login.html?mode=password">直接打开密码登录</a>
+          没有自动跳转？<a class="auth-link" href="/login.html?mode=password">手动打开登录页</a>
         </p>
+        <noscript>
+          <p class="notice notice-warn">需要启用 JavaScript 才能自动跳转。</p>
+        </noscript>
       </div>
     </main>
   </div>
