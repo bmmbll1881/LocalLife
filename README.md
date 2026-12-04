@@ -183,7 +183,7 @@ Agent 跳过按登记均价已超预算商铺的取券和试算。每次试算�
 ## 编排模式与灰度策略
 
 - **默认 `single_agent`**。在已归档的结构化请求评测中，延迟、模型调用与 token 成本较低。
-- **`multi_agent` 暂不默认启用**，只按发布灰度小流量验证（建议 5–10%）。在默认演示数据集（3 家候选商铺）与 144 家扩容夹具（每类 24 家）实测中，`single_agent` 与 `multi_agent` 的实时通过率均达 31/31（`single_agent` 平均约 7.1s、`multi_agent` 平均约 26.0s），`multi_agent` 平均延迟仍约为 `single_agent` 的 3.7 倍。
+- **`multi_agent` 暂不默认启用**，只按发布灰度小流量验证（建议 5–10%）。在默认演示数据集（3 家候选商铺）与 144 家扩容夹具（每类 24 家）本机临时实测复跑中（未归档到 `reports/`，仓库内归档的是 7 场景确定性评测报告 `reports/agent-eval/orchestration-eval.json`），`single_agent` 与 `multi_agent` 的实时通过率均达 31/31（`single_agent` 平均约 7.1s、`multi_agent` 平均约 26.0s），`multi_agent` 平均延迟仍约为 `single_agent` 的 3.7 倍。
 - **更大规模候选评估再启用**：当前每轮默认最多对 5 家候选深查证据（即使总商铺数已扩容至 144 家）。只有当单轮候选上限（`LOCALLIFE_AGENT_CANDIDATE_LIMIT`）与运行预算同步扩容、且多 Agent 并行收益覆盖编排开销时，才考虑把默认切到 `multi_agent`。切换前需同时满足：通过率不低于 `single_agent`、P95 延迟不超过 `single_agent` 的 1.5 倍、`delegate_no_progress` 与预算停止占比接近 0。
 - **切换与回退方式**：修改部署配置 `LOCALLIFE_AGENT_ORCHESTRATION` 并重启；进行中的会话按首轮模式跑完，不中途切换。
 
@@ -219,7 +219,7 @@ uv run --locked pytest tests/agent -q
 
 执行全量业务验收 `uv run --locked pytest tests -q` 会刷新 [reports/acceptance-results.json](reports/acceptance-results.json)。演示说明见 [演示手册](docs/demo.md)。
 
-扩充数据检查可在本机 MySQL 和 Redis 就绪后运行。脚本复用隔离验收环境，在临时 MySQL 库和独立 Redis 命名空间加 6 个分类、144 家商铺、588 篇笔记和 720 条优惠资料，退出时按验收环境的规则清理。商铺名称和分类独立，数据覆盖多个分页、距离、价位、缺价与五种优惠状态。
+扩充数据检查可在本机 MySQL 和 Redis 就绪后运行。脚本复用隔离验收环境，在临时 MySQL 库和独立 Redis 命名空间加 6 个分类、144 家商铺、588 篇笔记和 720 条优惠资料，退出时按验收环境的规则清理。商铺名称和分类独立，数据覆盖多个分页、距离、价位、缺价与五种优惠状态；`reports/expanded-data-*.json` 已加入 `.gitignore`，避免本地实跑临时报告弄脏工作区。
 
 ```powershell
 uv run --locked python -m scripts.check_expanded_data --output reports/expanded-data-business.json

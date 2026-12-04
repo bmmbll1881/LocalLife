@@ -14,4 +14,5 @@ dist/
 .env.*
 !.env.example
 reports/*.xml
+reports/expanded-data-*.json
 .serena/
