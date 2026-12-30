@@ -15,4 +15,5 @@ dist/
 !.env.example
 reports/*.xml
 reports/expanded-data-*.json
+reports/train-trajectories/
 .serena/

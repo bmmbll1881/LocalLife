@@ -14,6 +14,7 @@ from app.agent.session import (
 )
 from app.agent.trace import TRACE_HEADER, TurnTrace
 from app.agent.trace_store import TraceWriteError
+from app.agent.trajectory import begin_turn, end_turn
 from app.config import settings
 from app.security import authorization_token, required_user
 
@@ -178,6 +179,11 @@ async def turn(
     errors = ()
     usage = ModelUsage()
     context_token = current_model_usage.set(usage)
+    trajectory_token = begin_turn(
+        trace_id=trace.trace_id,
+        session_id=body.session_id,
+        user_id=user["id"],
+    )
     try:
         turn_request = TurnRequest(
             user_id=user["id"], orchestration=orchestration, **body.model_dump(),
@@ -256,5 +262,6 @@ async def turn(
         await _finish_failed_trace(trace, error_code="internal_error", error_message="服务器异常，请提供追踪编号。")
         raise HTTPException(500, "服务器异常，请提供追踪编号。", headers=headers | usage.headers()) from None
     finally:
+        end_turn(trajectory_token)
         current_model_usage.reset(context_token)
         trace.finish(status, errors)

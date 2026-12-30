@@ -29,8 +29,35 @@ ERROR_CODES = frozenset({
     "model_budget_exceeded", "delegate_budget_exceeded", "delegate_depth_exceeded",
     "unknown_tool", "tool_unavailable_for_conditions", "subtask_timeout",
     "voucher_snapshot_missing", "voucher_snapshot_changed",
+    "too_many_shop_ids", "already_checked", "already_searched", "shop_already_checked",
+    "choose_type_from_list_shop_types", "type_id_requires_location",
+    "shop_ids_must_come_from_current_search", "shop_ids_must_meet_budget",
     "trace_write_failed", "interrupted_or_unknown",
 })
+REJECT_CATEGORY_BY_CODE: dict[str, str] = {
+    # 工具边界矛盾（越权或违背当前输入条件）
+    "tool_forbidden": "tool_policy",
+    "tool_unavailable_for_conditions": "tool_policy",
+    # 参数格式 / 数量越界
+    "invalid_input": "input_schema",
+    "too_many_shop_ids": "input_schema",
+    # 状态 / 前置契约违反
+    "already_checked": "state_order",
+    "already_searched": "state_order",
+    "shop_already_checked": "state_order",
+    "voucher_snapshot_missing": "state_order",
+    # 引用 / 范围越界
+    "choose_type_from_list_shop_types": "grounding_scope",
+    "type_id_requires_location": "grounding_scope",
+    "shop_ids_must_come_from_current_search": "grounding_scope",
+    "shop_ids_must_meet_budget": "grounding_scope",
+}
+
+
+def reject_category(code: str | None) -> str:
+    if isinstance(code, str) and code in REJECT_CATEGORY_BY_CODE:
+        return REJECT_CATEGORY_BY_CODE[code]
+    return "contract_validation"
 
 
 def safe_error(code):

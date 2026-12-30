@@ -17,8 +17,9 @@ from app.agent.llm import invoke_model_with_retry, is_timeout_error
 from app.agent.run_context import AgentContext, RunBudget, RunLimitExceeded, ToolAuthorizationError
 from app.agent.schemas import AgentModel, DecisionRequest
 from app.agent.state import DecisionState, initial_state
-from app.agent.trace import READ_ONLY_TOOLS, TurnTrace
+from app.agent.trace import READ_ONLY_TOOLS, TurnTrace, reject_category
 from app.agent.trace_store import TraceWriteError
+from app.agent.trajectory import record_agent_model_call
 
 
 PositiveID = Annotated[int, Field(strict=True, gt=0)]
@@ -288,6 +289,17 @@ async def call_agent_model(
         or any(not call.get("id") for call in tool_calls)
         or len({call["id"] for call in tool_calls}) != len(tool_calls)
     )
+    record_agent_model_call(
+        step_name=step_name,
+        repair=repair,
+        tools=tools,
+        messages=messages,
+        response=response,
+        model_name=outcome.model_name,
+        input_tokens=outcome.input_tokens,
+        output_tokens=outcome.output_tokens,
+        status="invalid_output" if invalid else "completed",
+    )
     if invalid:
         if step_id is not None and context.trace is not None:
             await context.trace.finish_step(
@@ -396,6 +408,22 @@ async def _execute_shop_action_call(
     return update | {"_attempted_action": (name, ids)}, {"shops": observations}
 
 
+def _validation_hint(error: ValidationError, tool_name: str, expected_hint: str) -> str:
+    """Build a concise, value-free schema feedback message for tool retries."""
+    parts: list[str] = []
+    for item in error.errors()[:4]:
+        loc = ".".join(str(p) for p in item.get("loc") or ()) or "args"
+        err_type = str(item.get("type") or "invalid")
+        if err_type == "extra_forbidden":
+            parts.append(f"多余字段 {loc}")
+        elif err_type == "missing":
+            parts.append(f"缺少必填字段 {loc}")
+        else:
+            parts.append(f"字段 {loc} 无效({err_type})")
+    detail = "、".join(parts) if parts else "参数结构不匹配"
+    return f"{tool_name} 参数错误：{detail}。{expected_hint}"
+
+
 async def run_worker_loop(
     *,
     state: DecisionState,
@@ -457,14 +485,23 @@ async def run_worker_loop(
         batch_searched = bool(cur["searched"])
         batch_types_requested = False
 
-        async def _record_rejected_step(tool_name: str, error_code: str, error_message: str) -> None:
+        async def _record_rejected_step(
+            tool_name: str,
+            error_code: str,
+            error_message: str,
+            *,
+            category: str | None = None,
+        ) -> None:
             if ctx.trace is not None:
                 rejected_id = await ctx.trace.start_step(
                     kind="tool_call",
                     agent_id=ctx.agent_id,
                     name=tool_name,
                     parent_step_id=parent_step_id,
-                    input_data={"reason": error_code},
+                    input_data={
+                        "reason": error_code,
+                        "reject_category": category or reject_category(error_code),
+                    },
                 )
                 await ctx.trace.finish_step(
                     rejected_id,
@@ -509,10 +546,14 @@ async def run_worker_loop(
             if name == "list_shop_types":
                 try:
                     AgentModel.model_validate(args)
-                except ValidationError:
-                    prepared.append((call, None, {"error": "invalid_input"}))
+                except ValidationError as exc:
+                    hint = _validation_hint(exc, name, "请传空对象 {}，不要带任何参数。")
+                    await _record_rejected_step(name, "invalid_input", hint)
+                    prepared.append((call, None, {"error": "invalid_input", "message": hint}))
                     continue
                 if work["categories"] or batch_types_requested:
+                    if not work["categories"]:
+                        await _record_rejected_step(name, "already_checked", "同批次已发起 list_shop_types 调用。")
                     prepared.append((call, None, {"categories": work["categories"]} if work["categories"] else {"error": "already_checked"}))
                     continue
                 batch_types_requested = True
@@ -532,18 +573,28 @@ async def run_worker_loop(
             if name == "find_shops":
                 try:
                     choice = SearchInput.model_validate(args)
-                except ValidationError:
-                    prepared.append((call, None, {"error": "invalid_input"}))
+                except ValidationError as exc:
+                    expected = (
+                        "有位置时只允许传 {\"type_id\": <整数>}（来自 list_shop_types）。"
+                        if cur["request"]["longitude"] is not None
+                        else "无位置时请传空对象 {}，不要传 keyword/type_id 等其他参数。"
+                    )
+                    hint = _validation_hint(exc, name, expected)
+                    await _record_rejected_step(name, "invalid_input", hint)
+                    prepared.append((call, None, {"error": "invalid_input", "message": hint}))
                     continue
                 if batch_searched:
+                    await _record_rejected_step(name, "already_searched", "本轮已完成商铺检索，不可重复调用 find_shops。")
                     prepared.append((call, None, {"error": "already_searched"}))
                     continue
                 if cur["request"]["longitude"] is not None:
                     match = next((item for item in cur["categories"] if item["type_id"] == choice.type_id), None)
                     if match is None:
+                        await _record_rejected_step(name, "choose_type_from_list_shop_types", "type_id 不在当前 list_shop_types 返回列表中。")
                         prepared.append((call, None, {"error": "choose_type_from_list_shop_types"}))
                         continue
                 elif choice.type_id is not None:
+                    await _record_rejected_step(name, "type_id_requires_location", "无位置条件下 find_shops 不能指定 type_id。")
                     prepared.append((call, None, {"error": "type_id_requires_location"}))
                     continue
                 batch_searched = True
@@ -554,26 +605,34 @@ async def run_worker_loop(
 
             try:
                 ids = list(dict.fromkeys(ShopsInput.model_validate(args).shop_ids))
-            except ValidationError:
-                prepared.append((call, None, {"error": "invalid_input"}))
+            except ValidationError as exc:
+                hint = _validation_hint(exc, name, "只允许传 {\"shop_ids\": [<正整数>, ...]}。")
+                await _record_rejected_step(name, "invalid_input", hint)
+                prepared.append((call, None, {"error": "invalid_input", "message": hint}))
                 continue
             if len(ids) > ctx.budget.candidate_limit:
+                await _record_rejected_step(name, "too_many_shop_ids", f"shop_ids 数量超过上限 {ctx.budget.candidate_limit}。")
                 prepared.append((call, None, {"error": "too_many_shop_ids", "max": ctx.budget.candidate_limit}))
                 continue
             if not set(ids) <= candidates.keys():
+                await _record_rejected_step(name, "shop_ids_must_come_from_current_search", "shop_ids 不在当前检索候选范围内。")
                 prepared.append((call, None, {"error": "shop_ids_must_come_from_current_search"}))
                 continue
             if name != "get_shop_evidence" and not set(ids) <= eligible.keys():
+                await _record_rejected_step(name, "shop_ids_must_meet_budget", "shop_ids 包含超出当前预算上限的商铺。")
                 prepared.append((call, None, {"error": "shop_ids_must_meet_budget"}))
                 continue
             if name == "estimate_shop_expenses" and not set(ids) <= batch_voucher_pages.keys():
+                voucher_msg = "请先调用 list_shop_vouchers 获取当前任务优惠快照后再试算。"
+                await _record_rejected_step(name, "voucher_snapshot_missing", voucher_msg)
                 prepared.append((call, None, {
                     "error": "voucher_snapshot_missing",
-                    "message": "请先调用 list_shop_vouchers 获取当前任务优惠快照后再试算。",
+                    "message": voucher_msg,
                 }))
                 continue
             attempted_list = batch_attempted.setdefault(name, [])
             if any(shop_id in attempted_list for shop_id in ids):
+                await _record_rejected_step(name, "shop_already_checked", "部分 shop_ids 已调用过该工具。")
                 prepared.append((call, None, {"error": "shop_already_checked", "checked_shop_ids": list(attempted_list)}))
                 continue
             attempted_list.extend(ids)

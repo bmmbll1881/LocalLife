@@ -15,6 +15,8 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, ValidationError
 
+from app.agent.trajectory import record_intent_call
+
 
 @dataclass
 class ModelUsage:
@@ -264,6 +266,15 @@ async def complete_json(
     )
     response = outcome.response
     content = response.content
+    record_intent_call(
+        system=system,
+        user=user,
+        content=content,
+        model_name=outcome.model_name,
+        input_tokens=outcome.input_tokens,
+        output_tokens=outcome.output_tokens,
+        status="completed" if isinstance(content, str) else "invalid_output",
+    )
     if not isinstance(content, str):
         raise ModelOutputError("模型内容必须是字符串。")
     try:
