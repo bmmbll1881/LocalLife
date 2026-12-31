@@ -21,4 +21,5 @@ reports/sft-runs/
 reports/agent-eval/smoke-*.json
 PLAN.md
 todo.md
+AGENTS.md
 .serena/
