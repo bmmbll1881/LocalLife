@@ -234,6 +234,57 @@ Remove-Item Env:LOCALLIFE_AGENT_ORCHESTRATION
 
 脚本输出逐项 JSON 结果，测试失败返回非零退出码。此检查不刷新原有验收报告。
 
+### 离线模型基准评测（`single_agent` 主口径）
+
+在 144 家合成库基础上叠加 4 条 Prompt 注入测试笔记与确定性 stdio Mock Youju MCP（[scripts/mock_youju_mcp.py](scripts/mock_youju_mcp.py)），按冻结评测集 [tests/fixtures/agent_eval_frozen.jsonl](tests/fixtures/agent_eval_frozen.jsonl)（44 题）统计分桶通过率、延迟、Token 与分级 Failure Taxonomy（区分 `tool_policy`、`input_schema`、`state_order`、`grounding_scope`、`verify_failed` 与 `voucher_snapshot_missing`）：
+
+```powershell
+# 使用 .env 中配置模型（默认 --orchestration single_agent，启用 Mock Youju MCP）
+uv run --locked python scripts/eval_benchmark.py --output reports/agent-eval/baseline-qwen38-flash.json
+
+# 切换本地 OpenAI 兼容端点（如 WSL vLLM Qwen3.5-2B）
+$env:LOCALLIFE_AGENT_BASE_URL = 'http://127.0.0.1:18000/v1'
+$env:LOCALLIFE_AGENT_MODEL = 'qwen3.5-2b'
+$env:LOCALLIFE_AGENT_API_KEY = 'local-vllm'
+uv run --locked python scripts/eval_benchmark.py --retries 0 --timeout 120 --output reports/agent-eval/baseline-qwen35-2b.json
+```
+
+### 轨迹导出、双泳道 SFT 与训练池
+
+仅当设置 `LOCALLIFE_AGENT_TRAJECTORY_DIR` 时才采集模型调用轨迹（默认关闭、无副作用），采样脚本在隔离环境中将其按 trace 落盘并汇总：
+
+```powershell
+uv run --locked python scripts/generate_train_pool.py
+uv run --locked python scripts/export_trajectories.py --limit 10 --attempts 1 --output-dir reports/train-trajectories/smoke-10
+```
+
+输出目录包含 `raw.jsonl`、`sft-clean.jsonl`、`needs-cleanup.jsonl`、`teacher-fail.jsonl` 与 `summary.json`（`reports/train-trajectories/` 已在 `.gitignore`）。
+
+在 WSL（RTX 3060 6 GB）上构建双泳道 SFT 数据、使用 `all12` 预设（覆盖注意力、MLP 及 18 层 Qwen3.5 门控线性注意力共 12 类投影）训练 QLoRA 并合并模型（供 `vllm serve` 加载）：
+
+```bash
+python scripts/build_sft_dataset.py --input reports/sft-data/v3/combined-clean.jsonl --output-dir reports/sft-data/v3 --max-tokens 3840 --compressed-weight 0.5 --tokenizer Qwen/Qwen3.5-2B
+python scripts/train_sft_lora.py --model Qwen/Qwen3.5-2B --intent-file reports/sft-data/v3/intent_train.jsonl --agent-file reports/sft-data/v3/agent_train.jsonl --output-dir reports/sft-runs/qwen35-2b-v3 --intent-ratio 0.10 --epochs 2 --max-seq-len 3840 --lora-preset all12
+python scripts/merge_lora.py --base-model Qwen/Qwen3.5-2B --adapter-dir reports/sft-runs/qwen35-2b-v3/adapter --output-dir /home/user/models/qwen35-2b-locallife-v3
+```
+
+#### 冻结 44 题评测对比（`single_agent`）
+
+| 模型 | 通过率 | `model_calls` | `input_tokens` | `invalid_input` | `tool_unavailable` | `shop_already_checked` | `intent_error` | `timeout` | `verify_failed` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `qwen3.5-2b` 基线（`c83326c47050`） | 8/44 (18.2%) | 552 | 1,345,359 | 101 | 231 | 53 | 14 | 41 | 0 |
+| `qwen3.5-2b` SFT `v1`（`standard7`, 66 样本） | 26/44 (59.1%) | 616 | 1,730,506 | 0 | 4 | 122 | 10 | 16 | 0 |
+| `qwen3.5-2b` SFT `v2`（`standard7`, 202 样本） | 32/44 (72.7%) | 249 | 430,980 | 0 | 1 | 112 | 2 | 12 | 0 |
+| **`qwen3.5-2b` SFT `v3`（`all12`, 272 样本）** | **37/44 (84.1%)** | **193** | **294,554** | **0** | **0** | **8** | **4** | **2** | **0** |
+| `qwen3.8-flash`（教师，`c83326c47050`） | 38/44 (86.4%) | 251 | 401,311 | 44 | 10 | 5 | 4 | 0 | 0 |
+
+#### 分级路由与护栏结论（`2×2` 消融）
+
+- **护栏兜底上限**：基座 `qwen3.5-2b` 在完整 Harness 下触发 409 次拦截（通过率 18.2%），仍保持 `verify_failed = 0`、`voucher_snapshot_missing = 0`、`trace_complete_rate = 100%`（无护栏臂未实测，仅作理论对照）。
+- **SFT 内化收益**：同等护栏下，`v3`（`all12`）将总拦截从 **409 → 24（-94.1%）**、`model_calls` 从 **552 → 193（-65.0%）**、`input_tokens` 从 **1.35M → 0.29M（-78.1%）**、通过率从 **18.2% → 84.1%（+65.9 pp）**，并把 `shop_already_checked` 从 `v2` 的 `112` 降至 `8`（-92.9%）。
+- **路由建议**：常规查询与多轮预算/优惠试算默认走本地 **`qwen3.5-2b` SFT `v3` + 完整 Harness**；触发 `intent_error`、持续超时 / `verify_failed` 或高复杂度多店对比时回退云端模型。
+- **口径说明**：基线与教师臂跑测于 `dataset_sha256 = c83326c47050` 及无位置 `find_shops` 工具描述修复前；`v1`/`v2`/`v3` 跑测于 `b096793efb2a` 及修复后。评测结果文件见 `reports/agent-eval/`。
+
 ## 目录
 
 | 路径 | 用途 |

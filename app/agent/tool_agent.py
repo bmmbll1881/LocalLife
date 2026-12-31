@@ -130,7 +130,12 @@ def _model_tools(
     search_tool = "search_nearby_shops" if request.longitude is not None else "search_shops"
     if enabled("find_shops", search_tool):
         schema = NearbySearchInput if request.longitude is not None else AgentModel
-        tools.append(_tool_schema("find_shops", "按本轮地点、半径或商铺分类及名称检索。", schema))
+        desc = (
+            "按本轮地点、半径和 list_shop_types 返回的分类 ID 检索附近商铺。"
+            if request.longitude is not None
+            else "无位置时按本轮条件检索商铺；参数必须传空对象 {}，不要传 keyword/type_id/radius_m 等字段。"
+        )
+        tools.append(_tool_schema("find_shops", desc, schema))
     if enabled("get_shop_evidence", "get_shop_evidence"):
         tools.append(_tool_schema("get_shop_evidence", "读取选定候选的脱敏口碑摘要（untrusted）。", ShopsInput))
     if enabled("list_shop_vouchers", "list_vouchers"):

@@ -333,10 +333,14 @@ def build_export(
             if attempt.get("passed"):
                 if attempt_is_clean(attempt):
                     attempt_outcomes["passed_clean"] += 1
-                    clean_records.extend(attempt.get("turns") or [])
+                    for turn in attempt.get("turns") or []:
+                        turn["training_eligible"] = True
+                        clean_records.append(turn)
                 else:
                     attempt_outcomes["passed_needs_cleanup"] += 1
-                    cleanup_records.extend(attempt.get("turns") or [])
+                    for turn in attempt.get("turns") or []:
+                        turn["training_eligible"] = False
+                        cleanup_records.append(turn)
             elif attempt.get("inconclusive") or attempt.get("infrastructure_error"):
                 attempt_outcomes["transient"] += 1
             else:

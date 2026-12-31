@@ -16,4 +16,9 @@ dist/
 reports/*.xml
 reports/expanded-data-*.json
 reports/train-trajectories/
+reports/sft-data/
+reports/sft-runs/
+reports/agent-eval/smoke-*.json
+PLAN.md
+todo.md
 .serena/

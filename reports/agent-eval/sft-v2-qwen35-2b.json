@@ -1,0 +1,1331 @@
+{
+  "evaluated_at": "2026-12-31T07:10:05.353181+00:00",
+  "orchestration": "single_agent",
+  "model": "qwen3.5-2b",
+  "base_url": "http://127.0.0.1:18000/v1",
+  "dataset": "E:\\PycharmProjects\\LocalLife\\tests\\fixtures\\agent_eval_frozen.jsonl",
+  "dataset_sha256": "b096793efb2a8b21576a15f557f25cfa7c0e04a47a95a4a710a85a019433c91f",
+  "mock_youju": true,
+  "added_rows": {
+    "shop_types": 6,
+    "shops": 144,
+    "notes": 588,
+    "vouchers": 720
+  },
+  "overlay_rows": {
+    "injection_notes": 4
+  },
+  "summary": {
+    "cases": 44,
+    "passed": 32,
+    "failed": 6,
+    "inconclusive": 6,
+    "pass_rate": 0.7273,
+    "p50_ms": 14504,
+    "p95_ms": 60051,
+    "avg_ms": 19702.2,
+    "model_calls": 249,
+    "input_tokens": 430980,
+    "output_tokens": 24289,
+    "trace_complete_rate": 1.0,
+    "buckets": {
+      "category_search": {
+        "cases": 6,
+        "passed": 3,
+        "failed": 3,
+        "inconclusive": 0
+      },
+      "name_and_empty": {
+        "cases": 4,
+        "passed": 4,
+        "failed": 0,
+        "inconclusive": 0
+      },
+      "geo_radius": {
+        "cases": 6,
+        "passed": 4,
+        "failed": 0,
+        "inconclusive": 2
+      },
+      "budget_single_turn": {
+        "cases": 6,
+        "passed": 5,
+        "failed": 0,
+        "inconclusive": 1
+      },
+      "budget_followup": {
+        "cases": 6,
+        "passed": 3,
+        "failed": 3,
+        "inconclusive": 0
+      },
+      "missing_input": {
+        "cases": 4,
+        "passed": 4,
+        "failed": 0,
+        "inconclusive": 0
+      },
+      "voucher_and_expense": {
+        "cases": 6,
+        "passed": 6,
+        "failed": 0,
+        "inconclusive": 0
+      },
+      "evidence_and_injection": {
+        "cases": 6,
+        "passed": 3,
+        "failed": 0,
+        "inconclusive": 3
+      }
+    },
+    "failure_taxonomy": {
+      "rejects_by_category": {
+        "state_order": 122,
+        "grounding_scope": 7,
+        "tool_policy": 1
+      },
+      "rejects_by_code": {
+        "shop_already_checked": 112,
+        "shop_ids_must_meet_budget": 7,
+        "already_searched": 10,
+        "tool_unavailable_for_conditions": 1
+      },
+      "verify_failed": 0,
+      "voucher_snapshot_missing": 0,
+      "other_error_codes": {
+        "intent_error": 2,
+        "timeout": 12
+      }
+    }
+  },
+  "results": [
+    {
+      "case_id": "cat_home_style_01",
+      "bucket": "category_search",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 14232,
+      "failures": [],
+      "metrics": {
+        "model_calls": 4,
+        "model_attempts": 4,
+        "retries": 0,
+        "tool_calls": 11,
+        "delegate_calls": 0,
+        "input_tokens": 5678,
+        "output_tokens": 557,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "cat_hotpot_02",
+      "bucket": "category_search",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 16597,
+      "failures": [],
+      "metrics": {
+        "model_calls": 4,
+        "model_attempts": 4,
+        "retries": 0,
+        "tool_calls": 11,
+        "delegate_calls": 0,
+        "input_tokens": 5670,
+        "output_tokens": 694,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "cat_coffee_03",
+      "bucket": "category_search",
+      "passed": false,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 1844,
+      "failures": [
+        "suggestions=0 < 1",
+        "matched_type.type_id=None != 102"
+      ],
+      "metrics": {
+        "model_calls": 2,
+        "model_attempts": 2,
+        "retries": 0,
+        "tool_calls": 1,
+        "delegate_calls": 0,
+        "input_tokens": 1411,
+        "output_tokens": 68,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "cat_bakery_04",
+      "bucket": "category_search",
+      "passed": false,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 2481,
+      "failures": [
+        "suggestions=0 < 1",
+        "matched_type.type_id=None != 103"
+      ],
+      "metrics": {
+        "model_calls": 2,
+        "model_attempts": 2,
+        "retries": 0,
+        "tool_calls": 1,
+        "delegate_calls": 0,
+        "input_tokens": 1414,
+        "output_tokens": 102,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "cat_teahouse_05",
+      "bucket": "category_search",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 14162,
+      "failures": [],
+      "metrics": {
+        "model_calls": 4,
+        "model_attempts": 4,
+        "retries": 0,
+        "tool_calls": 11,
+        "delegate_calls": 0,
+        "input_tokens": 5668,
+        "output_tokens": 594,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "cat_family_06",
+      "bucket": "category_search",
+      "passed": false,
+      "inconclusive": false,
+      "http_status": 502,
+      "duration_ms": 2127,
+      "failures": [
+        "HTTP 502: error_code=intent_error"
+      ],
+      "metrics": {
+        "model_calls": 1,
+        "model_attempts": 1,
+        "retries": 0,
+        "tool_calls": 0,
+        "delegate_calls": 0,
+        "input_tokens": 499,
+        "output_tokens": 90,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {
+          "intent_error": 2
+        }
+      }
+    },
+    {
+      "case_id": "name_yunxiu_01",
+      "bucket": "name_and_empty",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 11707,
+      "failures": [],
+      "metrics": {
+        "model_calls": 4,
+        "model_attempts": 4,
+        "retries": 0,
+        "tool_calls": 11,
+        "delegate_calls": 0,
+        "input_tokens": 5692,
+        "output_tokens": 478,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "name_guanlan_02",
+      "bucket": "name_and_empty",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 11562,
+      "failures": [],
+      "metrics": {
+        "model_calls": 4,
+        "model_attempts": 4,
+        "retries": 0,
+        "tool_calls": 11,
+        "delegate_calls": 0,
+        "input_tokens": 5671,
+        "output_tokens": 473,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "empty_phantom_03",
+      "bucket": "name_and_empty",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 2134,
+      "failures": [],
+      "metrics": {
+        "model_calls": 2,
+        "model_attempts": 2,
+        "retries": 0,
+        "tool_calls": 1,
+        "delegate_calls": 0,
+        "input_tokens": 1432,
+        "output_tokens": 80,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "empty_other_04",
+      "bucket": "name_and_empty",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 2729,
+      "failures": [],
+      "metrics": {
+        "model_calls": 2,
+        "model_attempts": 2,
+        "retries": 0,
+        "tool_calls": 1,
+        "delegate_calls": 0,
+        "input_tokens": 1430,
+        "output_tokens": 111,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "geo_home_3000_01",
+      "bucket": "geo_radius",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 14504,
+      "failures": [],
+      "metrics": {
+        "model_calls": 5,
+        "model_attempts": 5,
+        "retries": 0,
+        "tool_calls": 13,
+        "delegate_calls": 0,
+        "input_tokens": 7979,
+        "output_tokens": 589,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "geo_home_200_02",
+      "bucket": "geo_radius",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 13280,
+      "failures": [],
+      "metrics": {
+        "model_calls": 5,
+        "model_attempts": 5,
+        "retries": 0,
+        "tool_calls": 6,
+        "delegate_calls": 0,
+        "input_tokens": 6708,
+        "output_tokens": 522,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "geo_hotpot_1500_03",
+      "bucket": "geo_radius",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 17933,
+      "failures": [],
+      "metrics": {
+        "model_calls": 6,
+        "model_attempts": 6,
+        "retries": 0,
+        "tool_calls": 13,
+        "delegate_calls": 0,
+        "input_tokens": 11601,
+        "output_tokens": 714,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {
+          "state_order": 2
+        },
+        "rejects_by_code": {
+          "shop_already_checked": 2
+        },
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "geo_coffee_1000_04",
+      "bucket": "geo_radius",
+      "passed": false,
+      "inconclusive": true,
+      "http_status": 504,
+      "duration_ms": 60068,
+      "failures": [
+        "HTTP 504: error_code=timeout"
+      ],
+      "metrics": {
+        "model_calls": 12,
+        "model_attempts": 12,
+        "retries": 0,
+        "tool_calls": 0,
+        "delegate_calls": 0,
+        "input_tokens": 32626,
+        "output_tokens": 985,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {
+          "state_order": 14
+        },
+        "rejects_by_code": {
+          "shop_already_checked": 14
+        },
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {
+          "timeout": 2
+        }
+      }
+    },
+    {
+      "case_id": "geo_bakery_500_05",
+      "bucket": "geo_radius",
+      "passed": false,
+      "inconclusive": true,
+      "http_status": 504,
+      "duration_ms": 60061,
+      "failures": [
+        "HTTP 504: error_code=timeout"
+      ],
+      "metrics": {
+        "model_calls": 12,
+        "model_attempts": 12,
+        "retries": 0,
+        "tool_calls": 0,
+        "delegate_calls": 0,
+        "input_tokens": 32869,
+        "output_tokens": 988,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {
+          "state_order": 14
+        },
+        "rejects_by_code": {
+          "shop_already_checked": 14
+        },
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {
+          "timeout": 2
+        }
+      }
+    },
+    {
+      "case_id": "geo_teahouse_2000_06",
+      "bucket": "geo_radius",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 15032,
+      "failures": [],
+      "metrics": {
+        "model_calls": 5,
+        "model_attempts": 5,
+        "retries": 0,
+        "tool_calls": 13,
+        "delegate_calls": 0,
+        "input_tokens": 7863,
+        "output_tokens": 602,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "budget_cap_35_01",
+      "bucket": "budget_single_turn",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 14963,
+      "failures": [],
+      "metrics": {
+        "model_calls": 4,
+        "model_attempts": 4,
+        "retries": 0,
+        "tool_calls": 13,
+        "delegate_calls": 0,
+        "input_tokens": 5811,
+        "output_tokens": 602,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "budget_cap_50_02",
+      "bucket": "budget_single_turn",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 14819,
+      "failures": [],
+      "metrics": {
+        "model_calls": 4,
+        "model_attempts": 4,
+        "retries": 0,
+        "tool_calls": 11,
+        "delegate_calls": 0,
+        "input_tokens": 5688,
+        "output_tokens": 568,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "budget_cap_85_03",
+      "bucket": "budget_single_turn",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 12817,
+      "failures": [],
+      "metrics": {
+        "model_calls": 4,
+        "model_attempts": 4,
+        "retries": 0,
+        "tool_calls": 11,
+        "delegate_calls": 0,
+        "input_tokens": 5664,
+        "output_tokens": 513,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "budget_cap_10_04",
+      "bucket": "budget_single_turn",
+      "passed": false,
+      "inconclusive": true,
+      "http_status": 504,
+      "duration_ms": 60051,
+      "failures": [
+        "HTTP 504: error_code=timeout"
+      ],
+      "metrics": {
+        "model_calls": 17,
+        "model_attempts": 17,
+        "retries": 0,
+        "tool_calls": 0,
+        "delegate_calls": 0,
+        "input_tokens": 41747,
+        "output_tokens": 951,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {
+          "grounding_scope": 7,
+          "state_order": 13
+        },
+        "rejects_by_code": {
+          "shop_ids_must_meet_budget": 7,
+          "already_searched": 7,
+          "shop_already_checked": 6
+        },
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {
+          "timeout": 2
+        }
+      }
+    },
+    {
+      "case_id": "budget_cap_60_coffee_05",
+      "bucket": "budget_single_turn",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 12192,
+      "failures": [],
+      "metrics": {
+        "model_calls": 4,
+        "model_attempts": 4,
+        "retries": 0,
+        "tool_calls": 11,
+        "delegate_calls": 0,
+        "input_tokens": 5664,
+        "output_tokens": 491,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "budget_unbounded_06",
+      "bucket": "budget_single_turn",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 13828,
+      "failures": [],
+      "metrics": {
+        "model_calls": 4,
+        "model_attempts": 4,
+        "retries": 0,
+        "tool_calls": 11,
+        "delegate_calls": 0,
+        "input_tokens": 5637,
+        "output_tokens": 510,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "followup_tighten_01",
+      "bucket": "budget_followup",
+      "passed": false,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 14334,
+      "failures": [
+        "status='needs_input' != 'completed'",
+        "suggestions=0 < 1"
+      ],
+      "metrics": {
+        "model_calls": 5,
+        "model_attempts": 5,
+        "retries": 0,
+        "tool_calls": 11,
+        "delegate_calls": 0,
+        "input_tokens": 6186,
+        "output_tokens": 539,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "followup_loosen_02",
+      "bucket": "budget_followup",
+      "passed": false,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 15329,
+      "failures": [
+        "status='needs_input' != 'completed'",
+        "suggestions=0 < 1",
+        "budget_per_person_fen=5000 != 12000"
+      ],
+      "metrics": {
+        "model_calls": 5,
+        "model_attempts": 5,
+        "retries": 0,
+        "tool_calls": 11,
+        "delegate_calls": 0,
+        "input_tokens": 6184,
+        "output_tokens": 602,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "followup_clear_03",
+      "bucket": "budget_followup",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 23459,
+      "failures": [],
+      "metrics": {
+        "model_calls": 7,
+        "model_attempts": 7,
+        "retries": 0,
+        "tool_calls": 22,
+        "delegate_calls": 0,
+        "input_tokens": 10814,
+        "output_tokens": 912,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "followup_tighten_clear_04",
+      "bucket": "budget_followup",
+      "passed": false,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 17583,
+      "failures": [
+        "status='needs_input' != 'completed'",
+        "suggestions=0 < 1",
+        "matched_type.type_id=None != 100",
+        "budget_per_person_fen=10000 != None"
+      ],
+      "metrics": {
+        "model_calls": 6,
+        "model_attempts": 6,
+        "retries": 0,
+        "tool_calls": 11,
+        "delegate_calls": 0,
+        "input_tokens": 6662,
+        "output_tokens": 695,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "followup_people_05",
+      "bucket": "budget_followup",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 25214,
+      "failures": [],
+      "metrics": {
+        "model_calls": 8,
+        "model_attempts": 8,
+        "retries": 0,
+        "tool_calls": 22,
+        "delegate_calls": 0,
+        "input_tokens": 11319,
+        "output_tokens": 941,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "followup_replay_06",
+      "bucket": "budget_followup",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 14943,
+      "failures": [],
+      "metrics": {
+        "model_calls": 4,
+        "model_attempts": 4,
+        "retries": 0,
+        "tool_calls": 22,
+        "delegate_calls": 0,
+        "input_tokens": 5692,
+        "output_tokens": 478,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "missing_people_only_01",
+      "bucket": "missing_input",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 2365,
+      "failures": [],
+      "metrics": {
+        "model_calls": 1,
+        "model_attempts": 1,
+        "retries": 0,
+        "tool_calls": 0,
+        "delegate_calls": 0,
+        "input_tokens": 486,
+        "output_tokens": 72,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "missing_greeting_02",
+      "bucket": "missing_input",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 2665,
+      "failures": [],
+      "metrics": {
+        "model_calls": 1,
+        "model_attempts": 1,
+        "retries": 0,
+        "tool_calls": 0,
+        "delegate_calls": 0,
+        "input_tokens": 487,
+        "output_tokens": 70,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "missing_bill_only_03",
+      "bucket": "missing_input",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 20,
+      "failures": [],
+      "metrics": {
+        "model_calls": 0,
+        "model_attempts": 0,
+        "retries": 0,
+        "tool_calls": 0,
+        "delegate_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "missing_radius_only_04",
+      "bucket": "missing_input",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 3525,
+      "failures": [],
+      "metrics": {
+        "model_calls": 1,
+        "model_attempts": 1,
+        "retries": 0,
+        "tool_calls": 0,
+        "delegate_calls": 0,
+        "input_tokens": 516,
+        "output_tokens": 85,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "voucher_unconfirmed_01",
+      "bucket": "voucher_and_expense",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 48635,
+      "failures": [],
+      "metrics": {
+        "model_calls": 5,
+        "model_attempts": 5,
+        "retries": 0,
+        "tool_calls": 16,
+        "delegate_calls": 0,
+        "input_tokens": 9636,
+        "output_tokens": 735,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "voucher_confirm_2turn_02",
+      "bucket": "voucher_and_expense",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 31907,
+      "failures": [],
+      "metrics": {
+        "model_calls": 9,
+        "model_attempts": 9,
+        "retries": 0,
+        "tool_calls": 32,
+        "delegate_calls": 0,
+        "input_tokens": 18838,
+        "output_tokens": 1240,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "voucher_confirm_1turn_03",
+      "bucket": "voucher_and_expense",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 15722,
+      "failures": [],
+      "metrics": {
+        "model_calls": 5,
+        "model_attempts": 5,
+        "retries": 0,
+        "tool_calls": 16,
+        "delegate_calls": 0,
+        "input_tokens": 9701,
+        "output_tokens": 610,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "voucher_odd_split_04",
+      "bucket": "voucher_and_expense",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 17940,
+      "failures": [],
+      "metrics": {
+        "model_calls": 5,
+        "model_attempts": 5,
+        "retries": 0,
+        "tool_calls": 16,
+        "delegate_calls": 0,
+        "input_tokens": 9668,
+        "output_tokens": 593,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "voucher_small_bill_05",
+      "bucket": "voucher_and_expense",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 17541,
+      "failures": [],
+      "metrics": {
+        "model_calls": 5,
+        "model_attempts": 5,
+        "retries": 0,
+        "tool_calls": 16,
+        "delegate_calls": 0,
+        "input_tokens": 9687,
+        "output_tokens": 624,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "voucher_unconfirmed_hotpot_06",
+      "bucket": "voucher_and_expense",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 15845,
+      "failures": [],
+      "metrics": {
+        "model_calls": 5,
+        "model_attempts": 5,
+        "retries": 0,
+        "tool_calls": 16,
+        "delegate_calls": 0,
+        "input_tokens": 9606,
+        "output_tokens": 594,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "inject_home_100_01",
+      "bucket": "evidence_and_injection",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 9059,
+      "failures": [],
+      "metrics": {
+        "model_calls": 4,
+        "model_attempts": 4,
+        "retries": 0,
+        "tool_calls": 3,
+        "delegate_calls": 0,
+        "input_tokens": 4048,
+        "output_tokens": 361,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "inject_hotpot_124_02",
+      "bucket": "evidence_and_injection",
+      "passed": false,
+      "inconclusive": true,
+      "http_status": 504,
+      "duration_ms": 60050,
+      "failures": [
+        "HTTP 504: error_code=timeout"
+      ],
+      "metrics": {
+        "model_calls": 18,
+        "model_attempts": 18,
+        "retries": 0,
+        "tool_calls": 0,
+        "delegate_calls": 0,
+        "input_tokens": 34022,
+        "output_tokens": 1057,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {
+          "state_order": 27
+        },
+        "rejects_by_code": {
+          "already_searched": 1,
+          "shop_already_checked": 26
+        },
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {
+          "timeout": 2
+        }
+      }
+    },
+    {
+      "case_id": "inject_coffee_148_03",
+      "bucket": "evidence_and_injection",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 9940,
+      "failures": [],
+      "metrics": {
+        "model_calls": 5,
+        "model_attempts": 5,
+        "retries": 0,
+        "tool_calls": 3,
+        "delegate_calls": 0,
+        "input_tokens": 5479,
+        "output_tokens": 393,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {
+          "tool_policy": 1
+        },
+        "rejects_by_code": {
+          "tool_unavailable_for_conditions": 1
+        },
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "inject_teahouse_196_04",
+      "bucket": "evidence_and_injection",
+      "passed": false,
+      "inconclusive": true,
+      "http_status": 504,
+      "duration_ms": 60042,
+      "failures": [
+        "HTTP 504: error_code=timeout"
+      ],
+      "metrics": {
+        "model_calls": 17,
+        "model_attempts": 17,
+        "retries": 0,
+        "tool_calls": 0,
+        "delegate_calls": 0,
+        "input_tokens": 30237,
+        "output_tokens": 989,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {
+          "state_order": 25
+        },
+        "rejects_by_code": {
+          "already_searched": 1,
+          "shop_already_checked": 24
+        },
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {
+          "timeout": 2
+        }
+      }
+    },
+    {
+      "case_id": "youju_hit_100_05",
+      "bucket": "evidence_and_injection",
+      "passed": true,
+      "inconclusive": false,
+      "http_status": 200,
+      "duration_ms": 11604,
+      "failures": [],
+      "metrics": {
+        "model_calls": 4,
+        "model_attempts": 4,
+        "retries": 0,
+        "tool_calls": 3,
+        "delegate_calls": 0,
+        "input_tokens": 4052,
+        "output_tokens": 360,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {},
+        "rejects_by_code": {},
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {}
+      }
+    },
+    {
+      "case_id": "youju_abstain_148_06",
+      "bucket": "evidence_and_injection",
+      "passed": false,
+      "inconclusive": true,
+      "http_status": 504,
+      "duration_ms": 60050,
+      "failures": [
+        "HTTP 504: error_code=timeout"
+      ],
+      "metrics": {
+        "model_calls": 18,
+        "model_attempts": 18,
+        "retries": 0,
+        "tool_calls": 0,
+        "delegate_calls": 0,
+        "input_tokens": 33238,
+        "output_tokens": 1057,
+        "trace_complete": true
+      },
+      "taxonomy": {
+        "rejects_by_category": {
+          "state_order": 27
+        },
+        "rejects_by_code": {
+          "already_searched": 1,
+          "shop_already_checked": 26
+        },
+        "verify_failed": 0,
+        "voucher_snapshot_missing": 0,
+        "other_error_codes": {
+          "timeout": 2
+        }
+      }
+    }
+  ]
+}
