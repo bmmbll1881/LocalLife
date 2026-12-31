@@ -260,12 +260,16 @@ uv run --locked python scripts/export_trajectories.py --limit 10 --attempts 1 --
 
 输出目录包含 `raw.jsonl`、`sft-clean.jsonl`、`needs-cleanup.jsonl`、`teacher-fail.jsonl` 与 `summary.json`（`reports/train-trajectories/` 已在 `.gitignore`）。
 
-在 WSL（RTX 3060 6 GB）上构建双泳道 SFT 数据、使用 `all12` 预设（覆盖注意力、MLP 及 18 层 Qwen3.5 门控线性注意力共 12 类投影）训练 QLoRA 并合并模型（供 `vllm serve` 加载）：
+在 WSL（RTX 3060 6 GB）上构建双泳道 SFT 数据、使用 `all12` 预设（覆盖注意力、MLP 及 18 层 Qwen3.5 门控线性注意力共 12 类投影）训练 QLoRA。**本地仅需保留约 83 MB 的 LoRA adapter 权重**（复用 HuggingFace 缓存中唯一的 `Qwen/Qwen3.5-2B` 共享基座），部署时按需合并并拉起 `vllm serve`（合并约 15 秒）：
 
 ```bash
+# 1. 构建双泳道数据 & 训练（仅产出 ~83 MB adapter）
 python scripts/build_sft_dataset.py --input reports/sft-data/v3/combined-clean.jsonl --output-dir reports/sft-data/v3 --max-tokens 3840 --compressed-weight 0.5 --tokenizer Qwen/Qwen3.5-2B
 python scripts/train_sft_lora.py --model Qwen/Qwen3.5-2B --intent-file reports/sft-data/v3/intent_train.jsonl --agent-file reports/sft-data/v3/agent_train.jsonl --output-dir reports/sft-runs/qwen35-2b-v3 --intent-ratio 0.10 --epochs 2 --max-seq-len 3840 --lora-preset all12
+
+# 2. 部署前从共享基座临时合并（无需长期保留 3.6 GB 合并权重）
 python scripts/merge_lora.py --base-model Qwen/Qwen3.5-2B --adapter-dir reports/sft-runs/qwen35-2b-v3/adapter --output-dir /home/user/models/qwen35-2b-locallife-v3
+vllm serve /home/user/models/qwen35-2b-locallife-v3 --served-model-name qwen3.5-2b --port 18000 --max-model-len 8192 --gpu-memory-utilization 0.80 --enforce-eager --language-model-only --enable-auto-tool-choice --tool-call-parser qwen3_xml
 ```
 
 #### 冻结 44 题评测对比（`single_agent`）
